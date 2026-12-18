@@ -1,6 +1,7 @@
 DisplayHelper.exe        Windows x86 GUI (MSVCRT, 主程序)
 DisplayHelper_x64.exe    Windows x64 GUI (MSVCRT, 备用)
-版本：v1.8（2026-12-18）   详细维护文档见压缩包内 README.md / CHANGELOG.md
+版本：v1.9（2026-12-18）   详细维护文档见压缩包内 README.md / CHANGELOG.md
+编译：macOS/Linux 运行 ./build.sh；Windows 运行 build_windows.bat（MSVC）或 build_mingw.bat（MinGW）
 
 ■ 支持版本（按 Game.dll build 自动识别）
 - 1.27.0.52240（1.27a）：KK、16 平台常用；已在 Windows VM + KK 实测通过。
@@ -32,6 +33,12 @@ DisplayHelper_x64.exe    Windows x64 GUI (MSVCRT, 备用)
   panel_hotkey_vk=0x2D    ; 默认 Insert；改成其它虚拟键码；0=停用主热键
   panel_alt_hotkey=1      ; 允许 Ctrl+Alt+Q 备用（0=关闭）
 （示例 VK：0x2C=PrintScreen，0x7A=F11；改前用 osk/键盘测试确认不冲突）
+
+■ v1.9 一键编译（新增）
+- macOS/Linux：./build.sh（自动装 Zig 0.11；生成 x86+x64、SHA-256、zip）
+- Windows MSVC：build_windows.bat（需 CMake + VS Build Tools；build_windows.bat x64 构建 x64）
+- Windows MinGW：build_mingw.bat（需 i686-w64-mingw32-g++）
+- 详细说明见 README.md 第 7 节。
 
 ■ v1.8 图形界面新增
 - 底部“诊断”区实时显示最近状态/错误（红色错误、绿色正常、深蓝提示），例如：

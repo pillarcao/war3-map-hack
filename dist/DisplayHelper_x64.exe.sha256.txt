@@ -1,1 +1,1 @@
-8eb2f5bbbf543e0437cb79e1186d986976351e428d9c950a9b07f1ef99befc06  dist/DisplayHelper_x64.exe
+bc325be7631fb5f004ce5e94122b563260c13b4e8188ab97b4bf8a2e4b77d26c  DisplayHelper_x64.exe

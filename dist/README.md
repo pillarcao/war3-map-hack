@@ -3,7 +3,7 @@
 Windows x86/x64 外部进程工具：`OpenProcess` + `ReadProcessMemory` / `WriteProcessMemory` + 置顶 GDI 分层叠加层。
 不注入 DLL、不开远程线程、不加载驱动；只修改本机 `war3.exe` 内存映像中的可见性相关代码点，退出时写回原始字节，磁盘上的 `Game.dll` 不变。
 
-> **当前版本：v1.8**（2026-12-18）。实机通过：Windows 虚拟机 + **KK 平台 + Warcraft III 1.27.0.52240**（v1.3 验证，后续 1.27a 补丁逻辑未变）。1.24e/1.27b/1.26a 分支与 x64 版做了静态校验，未单独实机测试。
+> **当前版本：v1.9**（2026-12-18；v1.9 仅新增一键编译脚本与构建文档，功能同 v1.8）。实机通过：Windows 虚拟机 + **KK 平台 + Warcraft III 1.27.0.52240**（v1.3 验证，后续 1.27a 补丁逻辑未变）。1.24e/1.27b/1.26a 分支与 x64 版做了静态校验，未单独实机测试。
 > 本文件面向使用与维护；完整版本历史见 [CHANGELOG.md](CHANGELOG.md)。源码 `src/main.cpp` 头部有详细的架构/profile/扩展说明。
 
 ---
@@ -158,30 +158,102 @@ Windows x86/x64 外部进程工具：`OpenProcess` + `ReadProcessMemory` / `Writ
 
 ---
 
-## 7. 构建
+## 7. 编译 / 一键构建脚本
 
-发布版用 **Zig 0.11.0** 的 Windows GNU 后端，目标 `msvcrt.dll`（不依赖 UCRT API set）：
+仓库提供三套一键脚本，任选其一（产物都写入 `dist/`）：
+
+### 7.1 macOS / Linux 交叉编译（推荐，与发布版一致）
 
 ```bash
-python3 -m pip install --target /tmp/zigtool11 ziglang==0.11.0
-export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache11 ZIG_LOCAL_CACHE_DIR=/tmp/zig-local-cache11
+./build.sh
+```
 
-# x86 主程序
-/tmp/zigtool11/ziglang/zig c++ -target x86-windows-gnu -std=c++17 -O2 -s \
+脚本做的事：
+
+1. 若未安装 Zig 0.11，使用 Python `pip` 自动安装 `ziglang==0.11.0` 到项目本地 `.tools/`（默认清华镜像，可用 `PIP_INDEX_URL` 覆盖）；
+2. 用 `x86-windows-gnu` 构建 `dist/DisplayHelper.exe`；
+3. 用 `x86_64-windows-gnu` 构建 `dist/DisplayHelper_x64.exe`；
+4. 复制 README/CHANGELOG，生成两份 `.sha256.txt`，打包 `dist/DisplayHelper-1.9.zip`。
+
+环境变量：
+
+```bash
+# 用已有的 Zig 0.11.x，避免下载（必须是 0.11.x，才会链 msvcrt.dll）
+ZIG_BIN=/path/to/zig-0.11/zig ./build.sh
+```
+
+依赖：`bash`、`python3`、`pip`（自动安装 Zig 时）、`xz` 等常规工具；不需要 Windows SDK，不需要 Wine。
+
+手动等价命令：
+
+```bash
+python3 -m pip install --target .tools -i https://pypi.tuna.tsinghua.edu.cn/simple ziglang==0.11.0
+export ZIG_GLOBAL_CACHE_DIR="$PWD/.cache/zig/global" ZIG_LOCAL_CACHE_DIR="$PWD/.cache/zig/local"
+ZIG="$PWD/.tools/ziglang/zig"
+"$ZIG" c++ -target x86-windows-gnu -std=c++17 -O2 -s \
   -DKKR_WINMAIN_WRAPPER -Wl,--subsystem,windows -Wl,--entry=WinMainCRTStartup \
   src/main.cpp -o dist/DisplayHelper.exe \
   -lpsapi -lversion -luser32 -lgdi32 -lshell32 -ladvapi32 -static
-
-# x64 备用
-/tmp/zigtool11/ziglang/zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -s \
+"$ZIG" c++ -target x86_64-windows-gnu -std=c++17 -O2 -s \
   -DKKR_WINMAIN_WRAPPER -Wl,--subsystem,windows -Wl,--entry=WinMainCRTStartup \
   src/main.cpp -o dist/DisplayHelper_x64.exe \
   -lpsapi -lversion -luser32 -lgdi32 -lshell32 -ladvapi32 -static
 ```
 
-- `KKR_WINMAIN_WRAPPER` 与源文件末尾 `WinMain` 包装器是 Zig 0.11 的 CRT 入口兼容用途，不要删除。
-- 不调用 `_snwprintf_s`/`_wfopen_s` 等安全 CRT 导出；使用 `fmtw()` + `_vsnwprintf` + `_wfopen`，提高 Windows 7 msvcrt 兼容性。
-- 依赖：`psapi version user32 gdi32 shell32 advapi32`，目标子系统 WINDOWS，32 位主程序匹配 32 位 war3.exe。
+> **为什么固定 Zig 0.11**：Zig 0.11 的 `x86-windows-gnu` 默认链 `msvcrt.dll`，兼容性最好（Win7/精简 VM 不依赖 `api-ms-win-crt-*`）；Zig 0.13 默认改链 UCRT API set，会重现早期“VM 里无法启动”的问题。`-DKKR_WINMAIN_WRAPPER` 与源文件末尾的 `WinMain` 包装器是 0.11 的入口适配，不要删除。
+
+### 7.2 Windows 原生 MSVC 一键编译
+
+环境：Windows + CMake（PATH 中）+ Visual Studio 2019/2022 或 Build Tools（Desktop development with C++）。
+
+```bat
+build_windows.bat          :: 默认 Win32 (x86) -> dist\DisplayHelper.exe
+build_windows.bat x64      :: x64 -> dist\DisplayHelper_x64.exe
+```
+
+脚本等价于：
+
+```bat
+cmake -S . -B build_Win32 -A Win32
+cmake --build build_Win32 --config Release
+copy build_Win32\Release\DisplayHelper.exe dist\DisplayHelper.exe
+```
+
+`CMakeLists.txt` 已配置：目标 `DisplayHelper`（WIN32 子系统）、C++17、`/W4 /permissive- /utf-8`、链接 `psapi version user32 gdi32 shell32 advapi32`、静态 MSVC 运行库（`/MT`）。注意：MSVC 使用静态运行库 `/MT`（UCRT 静态链接），在 Win10/11 正常；若目标 VM 是 Windows 7 或缺少 UCRT 的精简系统，请用 7.1 的 Zig 0.11 MSVCRT 构建或 7.3 的 MinGW 构建。
+
+### 7.3 Windows 原生 MinGW-w64 一键编译（x86，MSVCRT 类工具链）
+
+环境：MSYS2 / MinGW-w64，`i686-w64-mingw32-g++` 在 PATH 中：
+
+```bat
+build_mingw.bat
+```
+
+等价命令：
+
+```bat
+i686-w64-mingw32-g++ -std=c++17 -O2 -s -DKKR_WINMAIN_WRAPPER -static ^
+  -Wl,--subsystem,windows -Wl,--entry=WinMainCRTStartup ^
+  src\main.cpp -o dist\DisplayHelper.exe ^
+  -lpsapi -lversion -luser32 -lgdi32 -lshell32 -ladvapi32
+```
+
+> MSYS2 的不同子系统（msvcrt / ucrt64）CRT 依赖不同；发布版用的是 Zig 0.11 的 `msvcrt.dll` 构建。只做 x86 即可覆盖 32 位 war3.exe；x64 备用版请用 `build.sh` 或 MSVC x64 构建。
+
+### 7.4 构建产物与验证
+
+```text
+dist/DisplayHelper.exe            x86 主程序（PE32 GUI）
+dist/DisplayHelper_x64.exe        x64 备用程序（PE32+ GUI）
+dist/DisplayHelper-1.9.zip        发布包（exe + 说明 + README + CHANGELOG + SHA-256）
+```
+
+构建后建议验证：
+
+```bash
+file dist/DisplayHelper.exe dist/DisplayHelper_x64.exe       # Linux/macOS
+objdump -p dist/DisplayHelper.exe | grep 'DLL Name'          # 应只有系统 DLL + msvcrt.dll
+```
 
 ---
 
@@ -192,6 +264,8 @@ export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache11 ZIG_LOCAL_CACHE_DIR=/tmp/zig-local-
 **静态验证**：四份完整 profile 的原字节表与样本核对（1.26a/1.27a/1.27b 有真实或官方 DLL 样本；1.24e 来自公开原字节表）；x86/x64 用 Zig 0.11 编译通过；导入表仅系统 DLL + `msvcrt.dll`，无 UCRT API set。
 
 **未单独实机验证**：1.24e 分支（11 平台）、1.27b 分支、1.26a 分支、x64 版、ESP、全屏独占模式。
+
+**构建脚本验证**：`build.sh` 已在 macOS arm64 用 Zig 0.11.0 实际执行成功（产物与哈希见 dist）；`build_windows.bat` 与 `build_mingw.bat` 为 Windows 批处理，需在 Windows 环境验证。
 
 **已知限制/待改进**（完整 Review 记录见源码与 `CHANGELOG.md`，重点）：
 1. **1.24e/1.27b 未实机**：若平台 DLL 被改写会 `site failed`；先看诊断区/`runtime.log`，不要强行绕过字节校验。建议未来加实验性 profile 开关与按站点 AOB 唯一签名重定位。
@@ -212,10 +286,10 @@ export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache11 ZIG_LOCAL_CACHE_DIR=/tmp/zig-local-
 
 ## 9. 文档索引与参考
 
-- [CHANGELOG.md](CHANGELOG.md)：v1.0 → v1.8 变更历史。
+- [CHANGELOG.md](CHANGELOG.md)：v1.0 → v1.9 变更历史。
 - [runtime.cfg.example](runtime.cfg.example)：可选配置模板（含热键虚拟键码）。
 - [dist/使用说明.txt](dist/使用说明.txt)：Windows 端简明使用/排查说明。
-- `src/main.cpp`：完整实现与维护注释（约 1700 行）；`tools/locate_offsets.py`：外部模块/AOB/RVA 扫描工具；`CMakeLists.txt`：MSVC/MinGW 构建脚本（发布版实际用上面的 Zig 命令）。
+- `src/main.cpp`：完整实现与维护注释（约 1700 行）；`tools/locate_offsets.py`：外部模块/AOB/RVA 扫描工具；`CMakeLists.txt` / `build_windows.bat` / `build_mingw.bat` / `build.sh`：构建脚本。
 
 参考来源：
 - `JopkaMuravya/Maphack-for-Warcraft-III`：1.26a `Game.dll+0x740930` 迷雾补丁。

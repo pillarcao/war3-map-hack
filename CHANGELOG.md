@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9 — 2026-12-18
+- 新增一键编译脚本：`build.sh`（macOS/Linux 用 Zig 0.11 交叉编译 x86+x64，自动装 Zig、生成 SHA-256 与 zip）、`build_windows.bat`（MSVC/CMake 原生 x86/x64）、`build_mingw.bat`（MinGW-w64 x86）。
+- 更新 `CMakeLists.txt`：目标名 `DisplayHelper`，补齐链接库 `psapi version user32 gdi32 shell32 advapi32`，MSVC 用静态 CRT `/MT`，非 MSVC 定义 `KKR_WINMAIN_WRAPPER` 并静态链接运行库。
+- README 第 7 节重写为完整编译说明：Zig 版本原因、三步脚本、手动命令、Windows 原生构建注意事项（MSVC 链 UCRT，Win7 用 Zig 0.11 MSVCRT）。
+- 诊断信息版本字符串更新为 v1.9；功能逻辑与 v1.8 相同。
+
 ## v1.8 — 2026-12-18
 - 面板显隐热键可配置：`runtime.cfg` → `[runtime] panel_hotkey_vk`（默认 `0x2D` = Insert，`0` 停用），`panel_alt_hotkey=1` 同时允许 `Ctrl+Alt+Q` 作为备用；控制台提示动态显示当前热键。
 - GUI 诊断可见化：面板底部新增诊断区（`ID_DIAG`，错误红色/正常绿色），显示最近错误、版本/字节校验失败、OpenProcess/VirtualProtectEx 错误码、失败 profile 站点 RVA 等。

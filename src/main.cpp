@@ -1459,7 +1459,7 @@ static void copyDiagnostics(HWND owner) {
     if (g_cfg.panelHotkeyVk) hotkeyName(g_cfg.panelHotkeyVk, k1, _countof(k1));
     wchar_t buf[1200];
     fmtw(buf, _countof(buf),
-        L"DisplayHelper v1.8 诊断信息\r\n"
+        L"DisplayHelper v1.9 诊断信息\r\n"
         L"状态: %s\r\n"
         L"诊断: %s\r\n"
         L"PID: %lu  Game.dll base: 0x%08lX  size: 0x%X\r\n"

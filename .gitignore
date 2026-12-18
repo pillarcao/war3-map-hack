@@ -8,3 +8,5 @@ cmake-build-*/
 *.obj
 *.o
 main.lib
+.tools/
+.cache/
