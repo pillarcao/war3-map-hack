@@ -1,0 +1,43 @@
+; Optional override file. Copy to runtime.cfg beside DisplayHelper.exe only if needed.
+; The EXE embeds all defaults below and runs without any config or log file.
+; Built-in version profiles 1.24e(6387)/1.26a(6401)/1.27a(52240)/1.27b(7085)
+; are compiled into the EXE; only the 1.26a site fields are overridable here.
+[target]
+process=war3.exe
+window_title=Warcraft III
+
+[patches]
+; 1.26.0.6401 profile only (verified bytes; do not edit unless you know the DLL)
+fog_aob=8B 81 70 09 00 00
+fog_orig=8B 81 70 09 00 00
+fog_patch=33 C0 90 90 90 90
+fog_preferred_rva=0x740930
+fog_fallback_rva=0
+unit_rva=0x3A1563
+unit_orig=66 8B 0C 41
+unit_patch=66 B9 0F 00
+
+[esp]
+; Uncalibrated optional ESP. Leave enabled=0 unless you have real offsets.
+enabled=0
+unit_list_rva=0
+unit_stride=0x310
+unit_flag_offset=0xB8
+unit_pos_offset=0x288
+unit_team_offset=0
+unit_hp_offset=0
+unit_max_hp_offset=0
+unit_per_node=64
+max_nodes=64
+matrix_ptr_rva=0
+matrix_offset=0x850
+matrix_transpose=1
+
+[runtime]
+; Panel show/hide virtual-key code (default 0x2D = Insert; 0 disables primary).
+panel_hotkey_vk=0x2D
+; Also accept Ctrl+Alt+Q as a secondary global panel toggle (1=on).
+panel_alt_hotkey=1
+; Overlay debug status line (0 recommended; panel already shows status/diagnostics).
+draw_status=0
+overlay_only_foreground=1

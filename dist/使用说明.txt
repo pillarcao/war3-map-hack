@@ -1,0 +1,61 @@
+DisplayHelper.exe        Windows x86 GUI (MSVCRT, 主程序)
+DisplayHelper_x64.exe    Windows x64 GUI (MSVCRT, 备用)
+版本：v1.8（2026-12-18）   详细维护文档见压缩包内 README.md / CHANGELOG.md
+
+■ 支持版本（按 Game.dll build 自动识别）
+- 1.27.0.52240（1.27a）：KK、16 平台常用；已在 Windows VM + KK 实测通过。
+- 1.27.1.7085（1.27b）：11 平台 1.27b 模式；按官方 Game.dll 模式匹配，未实机验证。
+- 1.24.4.6387（1.24e）：11 平台经典 DOTA 房；来自公开 1.24e 补丁/原字节表，未实机验证。
+- 1.26.0.6401（1.26a）：保留的双开关 profile，静态校验。
+- 其它版本/Reforged 1.36（无 Game.dll）：显示“不兼容”，不写入任何补丁。
+
+■ 快速使用
+1. 进入 KK / 11 / 16 平台的 DOTA1 6.83d 对局（建议游戏窗口化/无边框）。
+2. 运行 DisplayHelper.exe（建议右键“以管理员身份运行”，程序也会自动请求 UAC）。
+3. 控制台显示“已连接 … 开图：未开启”时不会自动开图；点击“一键开启开图”。
+   - 1.27a/1.27b：联合“全图视野（主视野 + 小地图 + 隐身）”，三个补丁一起开关。
+   - 1.24e/1.26a：两个独立复选框（迷雾移除 / 全阵营单位可见）。
+   - 全部开启后大按钮变为“关闭开图”，点击后写回全部原始字节。
+4. 正常退出：点“退出并恢复补丁”。右上角 X 只隐藏到后台，不会退出。
+5. 重开游戏进程/换对局后若状态变成“未开启”，点“重新连接 / 重新应用”或再点“一键开启开图”。
+
+■ 热键（默认）
+- Insert              显示/隐藏控制台（全局边沿触发；隐藏或最小化后按一次恢复并置顶前台）
+- Ctrl + Alt + Q      备用面板显隐组合（默认同时启用；可在 runtime.cfg 关闭）
+- Ctrl + Alt + F9    1.27a/1.27b：切换联合“全图视野”；1.24e/1.26a：切换迷雾移除
+- Ctrl + Alt + F10   1.27a/1.27b：与 F9 等价；1.24e/1.26a：切换单位可见
+- Ctrl + Alt + F11   ESP 开关（偏移未标定，默认禁用）
+说明：F9/F10/F11 仅在 war3.exe 或控制台为前台时响应；Insert 与 Ctrl+Alt+Q 全局响应。
+没有 Insert 键的笔记本：用 Fn 映射的 Insert、关闭 NumLock 的小键盘 0、Win+R→osk→Ins，
+或在 exe 同目录建立 runtime.cfg 写：
+  [runtime]
+  panel_hotkey_vk=0x2D    ; 默认 Insert；改成其它虚拟键码；0=停用主热键
+  panel_alt_hotkey=1      ; 允许 Ctrl+Alt+Q 备用（0=关闭）
+（示例 VK：0x2C=PrintScreen，0x7A=F11；改前用 osk/键盘测试确认不冲突）
+
+■ v1.8 图形界面新增
+- 底部“诊断”区实时显示最近状态/错误（红色错误、绿色正常、深蓝提示），例如：
+    错误：OpenProcess(PID 1234) 失败 err=5（请以管理员运行；err=5 通常为平台拒绝句柄）
+    错误：VirtualProtectEx 失败 0x6F740930 err=5（代码页不可写/被平台拦截）
+    错误：1.27a profile 站点 127-mainmap 字节不符 RVA=0x1BFEE5
+    正常：PID 1234，build 52240，站点校验通过，等待开启
+- “复制诊断信息”按钮：一键复制状态行、诊断、PID、Game.dll base/size、detectedBuild/activeBuild、
+  versionOk/buildOk/fogSafe/unitSafe、开关状态与热键配置到剪贴板，便于反馈。
+- 热键提示会随 runtime.cfg 的面板热键设置动态显示。
+
+■ 启动失败/不兼容排查
+1. 把 exe 复制到虚拟机本地磁盘（如 C:\Tools\）运行，不要从 Mac 共享目录/网络盘直接双击。
+2. 文件右键属性 → 勾选“解除锁定”；SmartScreen 提示时选“更多信息→仍要运行”。
+3. 先试 x86 版；Windows 11 ARM/64 位仍无窗口再试 x64 版。
+4. 进阶日志：cmd 进入 exe 目录：
+     set KKR_DEBUG=1
+     DisplayHelper.exe
+   生成 runtime.log；重点看 attached…build=…、profile: detectedBuild/activeBuild、DIAG:、
+   xxx profile: site failed … RVA=0x…、OpenProcess/VirtualProtectEx failed。
+5. 若显示“版本资源异常，字节匹配 X”：版本资源被改写但代码站点匹配，允许使用。
+   若显示“不兼容”或“部分指令字节校验失败”：对应平台 Game.dll 不在 profile 表中，程序拒绝写入。
+6. 强杀工具不会立即恢复补丁字节；下次启动并附着时会识别并清理残留补丁；或先退游戏清除内存修改。
+
+■ 构建/维护
+源码 src/main.cpp 有完整注释与“新增版本 profile 七步流程”；详细 README/CHANGELOG 同包。
+发布版用 Zig 0.11 x86/x64 MSVCRT 目标交叉编译，导入表不含 api-ms-win-crt-*。

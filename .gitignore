@@ -1,0 +1,10 @@
+.DS_Store
+runtime.cfg
+runtime.log
+build/
+cmake-build-*/
+*.pdb
+*.ilk
+*.obj
+*.o
+main.lib
