@@ -1663,7 +1663,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
     }
     g_singleMutex = CreateMutexW(nullptr, TRUE, L"Local\\DisplayHelperRuntime_7f3a9c1e");
     if (g_singleMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        MessageBoxW(nullptr, L"DisplayHelper 已在运行。\n请切换到已有窗口，或按 Insert 恢复隐藏的控制台。", L"DisplayHelper", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"DisplayHelper 已在运行。\n请切换到已有窗口，或按面板热键（默认 Insert / 备用 Ctrl+Alt+Q）恢复隐藏的控制台。", L"DisplayHelper", MB_OK | MB_ICONINFORMATION);
         CloseHandle(g_singleMutex);
         g_singleMutex = nullptr;
         return 0;
