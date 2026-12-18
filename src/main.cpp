@@ -16,9 +16,9 @@
 //                 代码站点见 resolve126Sites()。
 //   build 52240 = War3 1.27.0.52240（1.27a，KK 实测通过；16 平台官方要求版本）
 //                 单一联合特性“全图视野（主视野 + 小地图 + 隐身）”
-//                 三处补丁见 resolve127Sites()。
+//                 十二处补丁见 resolve127Sites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 2 个英雄大圆点站点）。
 //   build 7085  = War3 1.27.1.7085（1.27b，11 平台可切换版本）
-//                 单一联合特性，三处补丁见 resolve127bSites()。
+//                 单一联合特性，十二处补丁见 resolve127bSites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 2 个英雄大圆点站点）。
 //
 // 不在表内的版本/build、或版本资源读不到且代码字节不匹配的，一律拒绝写入。
 // 1.27a 的点击旁路（1.27a RVA 0x6516A3, 75->EB）故意不使用：只显示，不开放迷雾点击。
@@ -196,6 +196,7 @@ struct Config {
     // altPanelHotkey 开启时额外允许 Ctrl+Alt+Q 作为备用面板显隐组合（两者任一触发）。
     uint32_t panelHotkeyVk = VK_INSERT;
     bool altPanelHotkey = true;
+    bool heroDotDefault = false;   // v1.10 可选英雄大圆点：默认关；用户可在界面/配置开启
 
     // --- 叠加层 ---
     bool drawStatus = false;        // 是否在叠加层顶部画调试状态文字，默认关
@@ -231,12 +232,14 @@ static HWND g_panel = nullptr;
 static bool g_panelVisible = false;
 
 static bool g_fogOn = false, g_unitOn = false, g_espOn = false;
+static bool g_heroDotOn = false, g_heroDotSafe = false; // 可选英雄大圆点（独立于全图视野）
 static bool g_buildOk = true;       // 是否允许进入补丁流程：版本匹配 或 profile 全部字节通过校验
 static bool g_versionOk = false;     // PE 版本资源是否精确等于当前 profile 的 build
 static DWORD g_detectedBuild = 0;    // 从磁盘 Game.dll 版本资源读到的 build（0 表示读取失败）
 static int g_unitCount = 0;
 static bool g_fogSafe = false, g_unitSafe = false; // 两个特性各自的全部站点是否都 safe
 static std::vector<struct SiteState> g_fogSites, g_unitSites; // 当前 profile 的补丁站点列表
+static std::vector<struct SiteState> g_heroDotSites; // 1.27a/1.27b 可选：英雄大圆点两站点
 static uint32_t g_activeBuild = 0;   // 当前 profile build：6387/6401/52240/7085
 static HANDLE g_singleMutex = nullptr;
 static DWORD g_lastHealthCheck = 0;  // verifyActivePatches() 上次执行时的 GetTickCount
@@ -254,6 +257,7 @@ static HFONT g_boldFont = nullptr;
 #define ID_CHK_FOG 1007
 #define ID_CHK_UNIT 1008
 #define ID_CHK_ESP 1009
+#define ID_CHK_HERODOT 1011
 #define ID_STATUS 1100
 #define ID_HINT 1101
 #define ID_DIAG 1102
@@ -410,6 +414,7 @@ static void loadConfig() {
     // 0 表示禁用主热键（此时若 alt 也关则只能用 GUI 按钮恢复/隐藏）。
     g_cfg.panelHotkeyVk = iniNum(L"runtime", L"panel_hotkey_vk", VK_INSERT);
     g_cfg.altPanelHotkey = iniBool(L"runtime", L"panel_alt_hotkey", true);
+    g_cfg.heroDotDefault = iniBool(L"runtime", L"hero_dot", false);
 }
 
 // 尝试为当前进程启用 SeDebugPrivilege：对以管理员身份运行但访问被拒的
@@ -570,6 +575,7 @@ static bool allSitesSafe(const std::vector<SiteState>& sites) {
 static void refreshSafeFlags() {
     g_fogSafe = isCombinedProfile() ? true : allSitesSafe(g_fogSites);
     g_unitSafe = allSitesSafe(g_unitSites);
+    g_heroDotSafe = allSitesSafe(g_heroDotSites);
 }
 
 // 遍历站点：只有当前字节仍等于 patch 时才写回 orig；未知字节不动并记录日志。
@@ -597,11 +603,13 @@ static void detachGame() {
     if (g_proc) {
         restoreAllSites(g_fogSites, L"fog");
         restoreAllSites(g_unitSites, L"unit");
+        restoreAllSites(g_heroDotSites, L"herodot");
         CloseHandle(g_proc);
     }
     g_proc = nullptr; g_pid = 0; g_gameDll = 0; g_gameSize = 0; g_gameHwnd = nullptr;
-    g_fogSites.clear(); g_unitSites.clear();
+    g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
     g_fogOn = false; g_fogSafe = false; g_unitOn = false; g_unitSafe = false;
+    g_heroDotOn = false; g_heroDotSafe = false;
     g_espOn = false; g_unitCount = 0; g_lastHealthCheck = 0;
     g_versionOk = false; g_detectedBuild = 0; g_activeBuild = 0;
     setDiag(L"诊断：等待 war3.exe 启动");
@@ -714,24 +722,48 @@ static bool resolve126Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
 // 1.27.0.52240 profile. Code sites verified against Game.dll 1.27.0.52240 bytes and the
 // public iseethedead 1.27 maphack patch table (all four sites documented there; the
 // click-bypass site 0x6516A3 is intentionally NOT applied here - view only, no fog clicks).
-// 1.27.0.52240（1.27a）profile：联合三站点，全部放入 unitSites，fogSites 留空。
+// 1.27.0.52240（1.27a）profile：联合十二站点（v1.10 起），全部放入 unitSites，fogSites 留空。
 // 源字节已对照 1.27.0.52240 Game.dll 样本与公开 iseethedead 1.27 patch 表：
 //   0x1BFEE5 75 34  jne -> EB 34  main map: always draw offscreen unit/model
 //   0x370AD3 74 26  je  -> EB 26  invisible-unit visibility bypass
 //   0x3BD7E5 8B C6  mov eax,esi -> 33 C0 xor eax,eax  minimap all units
 // 0x6516A3 点击旁路故意不打，保留迷雾内不可点击语义。
-static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteState>& unitSites) {
-    fogSites.clear(); unitSites.clear();
+static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteState>& unitSites, std::vector<SiteState>& heroSites) {
+    fogSites.clear(); unitSites.clear(); heroSites.clear();
     if (!g_gameDll) return false;
-    struct Def { uint32_t rva; uint8_t orig[2]; uint8_t patch[2]; size_t n; const wchar_t* tag; };
-    // orig bytes from Game.dll 1.27.0.52240 (build 52240):
-    //   0x1BFEE5 75 34  jne  -> EB 34   main map: always draw unit/model
-    //   0x370AD3 74 26  je   -> EB 26   invisible-unit visibility bypass
-    //   0x3BD7E5 8B C6  mov eax,esi -> 33 C0 xor eax,eax  minimap draw all units
+    struct Def { uint32_t rva; const uint8_t* orig; const uint8_t* patch; size_t n; const wchar_t* tag; };
+    static const uint8_t o_main[1]={0x75}, p_main[1]={0xEB};
+    static const uint8_t o_inv[1]={0x74}, p_inv[1]={0xEB};
+    static const uint8_t o_mini[2]={0x8B,0xC6}, p_mini[2]={0x33,0xC0};
+    static const uint8_t nop6[6] = {0x90,0x90,0x90,0x90,0x90,0x90};
+    static const uint8_t jne6_a[6] = {0x0F,0x85,0x7A,0x04,0x00,0x00}; // +0x280 alt-icon skip
+    static const uint8_t jne6_b[6] = {0x0F,0x85,0x70,0x04,0x00,0x00}; // +0x60 bit0 skip
+    static const uint8_t jne6_c[6] = {0x0F,0x85,0x61,0x04,0x00,0x00}; // HideOnMinimap skip
+    static const uint8_t je6_d[6]  = {0x0F,0x84,0xAC,0x04,0x00,0x00}; // +0x20 bit1 visibility skip
+    static const uint8_t je2[2]    = {0x74,0x2F}; // invisible/hidden +0x5F block
+    static const uint8_t jmp2[2]   = {0xEB,0x2F};
+    static const uint8_t jne6_e[6] = {0x0F,0x85,0xB6,0x04,0x00,0x00}; // object +0x20 nonzero skip
+    static const uint8_t herodot_o[3] = {0x85,0xC9,0x74};
+    static const uint8_t herodot_p[3] = {0x33,0xC0,0xC3}; // xor eax,eax; ret -> IsHeroIcon=0 -> ordinary dot path
+    static const uint8_t herobig_call_o[5] = {0xE8,0xAA,0x0E,0x2B,0x00};
+    static const uint8_t herobig_call_p[5] = {0xE8,0xFC,0x12,0x11,0x00};
+    static const uint8_t herobig_stub_o[34] = {0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC};
+    static const uint8_t herobig_stub_p[34] = {0x8B,0x41,0x30,0xC1,0xE8,0x18,0x2D,0x41,0x00,0x00,0x00,0x3D,0x19,0x00,0x00,0x00,0x0F,0x96,0xC0,0x0F,0xB6,0xC0,0x85,0xC0,0x74,0x03,0xC2,0x04,0x00,0xE9,0x8C,0xFB,0x19,0x00};
     const Def defs[] = {
-        { 0x1BFEE5, {0x75,0x00}, {0xEB,0x00}, 1, L"127-mainmap" },
-        { 0x370AD3, {0x74,0x00}, {0xEB,0x00}, 1, L"127-invisible" },
-        { 0x3BD7E5, {0x8B,0xC6}, {0x33,0xC0}, 2, L"127-minimap" },
+        { 0x1BFEE5, o_main, p_main, 1, L"127-mainmap" },
+        { 0x370AD3, o_inv, p_inv, 1, L"127-invisible" },
+        { 0x3BD7E5, o_mini, p_mini, 2, L"127-minimap" },
+        // v1.10 补全小地图敌方英雄（1.27a）：
+        // 绕过 updateMiniMap 前置过滤；并将 0x3BF110（英雄图标判定）改为恒返回 0，
+        // 让英雄直接走普通圆点路径（与已验证可在视野外显示的其他单位同路径）。
+        // 0x3BF110: 85 C9 74 .. (test ecx,ecx; je) -> 33 C0 C3 (xor eax,eax; ret)。
+        { 0x3BDBC3, je2, jmp2, 2, L"127-hero-invisblock" },
+        { 0x3BDB07, jne6_e, nop6, 6, L"127-hero-obj20" },
+        { 0x3BDB11, je6_d, nop6, 6, L"127-hero-flag20" },
+        { 0x3BDB3D, jne6_a, nop6, 6, L"127-hero-alt-skip" },
+        { 0x3BDB47, jne6_b, nop6, 6, L"127-hero-unit60-skip" },
+        { 0x3BDB56, jne6_c, nop6, 6, L"127-hero-hideon-skip" },
+        { 0x3BF110, herodot_o, herodot_p, 3, L"127-hero-as-dot" },
     };
     for (const Def& d : defs) {
         std::vector<uint8_t> orig(d.orig, d.orig + d.n), pat(d.patch, d.patch + d.n);
@@ -739,8 +771,20 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
         if (makeSite(g_gameDll + d.rva, orig, pat, st, d.tag)) unitSites.push_back(st);
         else setDiag(L"错误：1.27a profile 站点 %s 字节不符 RVA=0x%X", d.tag, d.rva);
     }
-    // 1.27 profile uses one combined map-reveal feature (3 patches). F1 and F10 are
-    // aliases on this profile and both mirror g_unitOn/g_fogOn.
+    // 可选站点：英雄大圆点（默认关闭，用户可在 GUI 勾选或用 runtime.cfg [runtime] hero_dot=1）
+    // 将 0x3BDBB1 的 call(0x66EA60) 重定向到 0x4CEEB2 的 34 字节代码洞 stub：
+    // rawcode 高字节 A-Z 的英雄返回 1（大圆点分支），其余跳回原函数（小圆点）。
+    const Def heroDefs[] = {
+        { 0x3BDBB1, herobig_call_o, herobig_call_p, 5, L"127-herobig-call" },
+        { 0x4CEEB2, herobig_stub_o, herobig_stub_p, 34, L"127-herobig-stub" },
+    };
+    for (const Def& d : heroDefs) {
+        SiteState st;
+        if (makeSite(g_gameDll + d.rva, std::vector<uint8_t>(d.orig, d.orig + d.n), std::vector<uint8_t>(d.patch, d.patch + d.n), st, d.tag)) heroSites.push_back(st);
+        else setDiag(L"错误：1.27a 可选项 %s 字节不符 RVA=0x%X", d.tag, d.rva);
+    }
+    // 1.27 profile uses one combined map-reveal feature (10 mandatory patches). F9 and F10 are
+    // aliases on this profile and both mirror g_unitOn/g_fogOn; herobig sites are optional.
     return allSitesSafe(unitSites);
 }
 
@@ -750,23 +794,60 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
 //   0x1DDAF5 75 34   (1.27a 0x1BFEE5) main map model/unit reveal
 //   0x38E263 74 26   (1.27a 0x370AD3) invisible-unit visibility bypass
 //   0x3DAEF5 8B C6   (1.27a 0x3BD7E5) minimap all units
-// 1.27.1.7085（1.27b）profile：1.27a 三站点在官方 1.27b Game.dll 中的字节模式等价点：
-//   0x1DDAF5 75 -> EB (mainmap) / 0x38E263 74 -> EB (invisible) / 0x3DAEF5 8B C6 -> 33 C0 (minimap)
+//   0x3DB24D/0x3DB257/0x3DB266/0x3DC83B = 1.27a 0x3BDB3D/0x3BDB47/0x3BDB56/0x3BF12B
+// 1.27.1.7085（1.27b）profile：1.27a 站点在官方 1.27b Game.dll 中的字节模式等价点：
+//   0x1DDAF5 75->EB / 0x38E263 74->EB / 0x3DAEF5 8BC6->33C0 (minimap)
+//   0x3DB24D/0x3DB257/0x3DB266 0F85..->90x6 / 0x3DC820 恒返回0 (minimap hero filters)
 // 验证样本官方原版 Game.dll 1.27.1.7085 SHA-256:
 // d51e5680243fc90e19c9d6074f7fac433c466d3cf5f46e2364291725574d8236。
-static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteState>& unitSites) {
-    fogSites.clear(); unitSites.clear();
+static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteState>& unitSites, std::vector<SiteState>& heroSites) {
+    fogSites.clear(); unitSites.clear(); heroSites.clear();
     if (!g_gameDll) return false;
-    struct Def { uint32_t rva; uint8_t orig[2]; uint8_t patch[2]; size_t n; const wchar_t* tag; };
+    struct Def { uint32_t rva; const uint8_t* orig; const uint8_t* patch; size_t n; const wchar_t* tag; };
+    static const uint8_t o_main[1]={0x75}, p_main[1]={0xEB};
+    static const uint8_t o_inv[1]={0x74}, p_inv[1]={0xEB};
+    static const uint8_t o_mini[2]={0x8B,0xC6}, p_mini[2]={0x33,0xC0};
+    static const uint8_t nop6[6] = {0x90,0x90,0x90,0x90,0x90,0x90};
+    static const uint8_t jne6_a[6] = {0x0F,0x85,0x7A,0x04,0x00,0x00};
+    static const uint8_t jne6_b[6] = {0x0F,0x85,0x70,0x04,0x00,0x00};
+    static const uint8_t jne6_c[6] = {0x0F,0x85,0x61,0x04,0x00,0x00};
+    static const uint8_t je6_d[6]  = {0x0F,0x84,0xAC,0x04,0x00,0x00};
+    static const uint8_t je2[2]    = {0x74,0x2F};
+    static const uint8_t jmp2[2]   = {0xEB,0x2F};
+    static const uint8_t jne6_e[6] = {0x0F,0x85,0xB6,0x04,0x00,0x00};
+    static const uint8_t herodot_o[3] = {0x85,0xC9,0x74};
+    static const uint8_t herodot_p[3] = {0x33,0xC0,0xC3}; // xor eax,eax; ret -> IsHeroIcon=0 -> ordinary dot path
+
+    static const uint8_t herobig_call_o[5] = {0xE8,0xCA,0x0E,0x2B,0x00};
+    static const uint8_t herobig_call_p[5] = {0xE8,0x6C,0xDC,0x42,0x00};
+    static const uint8_t herobig_stub_o[34] = {0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC};
+    static const uint8_t herobig_stub_p[34] = {0x8B,0x41,0x30,0xC1,0xE8,0x18,0x2D,0x41,0x00,0x00,0x00,0x3D,0x19,0x00,0x00,0x00,0x0F,0x96,0xC0,0x0F,0xB6,0xC0,0x85,0xC0,0x74,0x03,0xC2,0x04,0x00,0xE9,0x3C,0x32,0xE8,0xFF};
     const Def defs[] = {
-        { 0x1DDAF5, {0x75,0x00}, {0xEB,0x00}, 1, L"127b-mainmap" },
-        { 0x38E263, {0x74,0x00}, {0xEB,0x00}, 1, L"127b-invisible" },
-        { 0x3DAEF5, {0x8B,0xC6}, {0x33,0xC0}, 2, L"127b-minimap" },
+        { 0x1DDAF5, o_main, p_main, 1, L"127b-mainmap" },
+        { 0x38E263, o_inv, p_inv, 1, L"127b-invisible" },
+        { 0x3DAEF5, o_mini, p_mini, 2, L"127b-minimap" },
+        // v1.10 补全小地图敌方英雄（1.27b）：同上绕过过滤，并将 0x3DC820 改为恒返回 0（英雄走普通圆点路径）。
+        { 0x3DB2D3, je2, jmp2, 2, L"127b-hero-invisblock" },
+        { 0x3DB217, jne6_e, nop6, 6, L"127b-hero-obj20" },
+        { 0x3DB221, je6_d, nop6, 6, L"127b-hero-flag20" },
+        { 0x3DB24D, jne6_a, nop6, 6, L"127b-hero-alt-skip" },
+        { 0x3DB257, jne6_b, nop6, 6, L"127b-hero-unit60-skip" },
+        { 0x3DB266, jne6_c, nop6, 6, L"127b-hero-hideon-skip" },
+        { 0x3DC820, herodot_o, herodot_p, 3, L"127b-hero-as-dot" },
     };
     for (const Def& d : defs) {
         SiteState st;
         if (makeSite(g_gameDll + d.rva, std::vector<uint8_t>(d.orig, d.orig + d.n), std::vector<uint8_t>(d.patch, d.patch + d.n), st, d.tag)) unitSites.push_back(st);
         else setDiag(L"错误：1.27b profile 站点 %s 字节不符 RVA=0x%X", d.tag, d.rva);
+    }
+    const Def heroDefs[] = {
+        { 0x3DB2C1, herobig_call_o, herobig_call_p, 5, L"127b-herobig-call" },
+        { 0x808F32, herobig_stub_o, herobig_stub_p, 34, L"127b-herobig-stub" },
+    };
+    for (const Def& d : heroDefs) {
+        SiteState st;
+        if (makeSite(g_gameDll + d.rva, std::vector<uint8_t>(d.orig, d.orig + d.n), std::vector<uint8_t>(d.patch, d.patch + d.n), st, d.tag)) heroSites.push_back(st);
+        else setDiag(L"错误：1.27b 可选项 %s 字节不符 RVA=0x%X", d.tag, d.rva);
     }
     return allSitesSafe(unitSites);
 }
@@ -785,7 +866,8 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
 static bool resolve124eSites(std::vector<SiteState>& fogSites, std::vector<SiteState>& unitSites) {
     fogSites.clear(); unitSites.clear();
     if (!g_gameDll) return false;
-    struct Def { uint32_t rva; const uint8_t* orig; const uint8_t* patch; size_t n; const wchar_t* tag; };
+    // 注意：Def 内嵌定长数组（按值复制），不能用临时复合字面量指针（C++ 全表达式结束即悬空）。
+    struct Def { uint32_t rva; uint8_t orig[11]; uint8_t patch[11]; size_t n; const wchar_t* tag; };
     // fog: main map fog write + minimap fog
     const uint8_t f1p[6] = {0xB2,0x00,0x90,0x90,0x90,0x90};
     uint32_t fogPtr = (uint32_t)(g_gameDll + 0xAB7E6C);
@@ -795,16 +877,16 @@ static bool resolve124eSites(std::vector<SiteState>& fogSites, std::vector<SiteS
     { SiteState st; if (makeSite(g_gameDll+0x357065, std::vector<uint8_t>(f2o,f2o+2), std::vector<uint8_t>(f2p,f2p+2), st, L"124e-minimapfog")) fogSites.push_back(st); else setDiag(L"错误：1.24e profile 小地图迷雾站点字节不符 RVA=0x357065"); }
     // unit reveal on main map
     const Def defs[] = {
-        { 0x39EBBC, (const uint8_t[]){0x74}, (const uint8_t[]){0x75}, 1, L"124e-reveal-1" },
-        { 0x3A2030, (const uint8_t[]){0xEB,0x09}, (const uint8_t[]){0x90,0x90}, 2, L"124e-reveal-2" },
-        { 0x3A20DB, (const uint8_t[]){0x23,0xCA}, (const uint8_t[]){0x90,0x90}, 2, L"124e-reveal-3" },
+        { 0x39EBBC, {0x74}, {0x75}, 1, L"124e-reveal-1" },
+        { 0x3A2030, {0xEB,0x09}, {0x90,0x90}, 2, L"124e-reveal-2" },
+        { 0x3A20DB, {0x23,0xCA}, {0x90,0x90}, 2, L"124e-reveal-3" },
         // minimap units
-        { 0x361F7C, (const uint8_t[]){0x01}, (const uint8_t[]){0x00}, 1, L"124e-minimap-units" },
+        { 0x361F7C, {0x01}, {0x00}, 1, L"124e-minimap-units" },
         // show invisible units (0x362391/0x362394 + 0x39A51B.. + 0x39A52E..)
-        { 0x362391, (const uint8_t[]){0x85}, (const uint8_t[]){0x3B}, 1, L"124e-invis-1" },
-        { 0x362394, (const uint8_t[]){0x84}, (const uint8_t[]){0x85}, 1, L"124e-invis-2" },
-        { 0x39A51B, (const uint8_t[]){0x8B,0x97,0x98,0x01,0x00,0x00}, (const uint8_t[]){0x90,0x90,0x90,0x90,0x90,0x90}, 6, L"124e-invis-3" },
-        { 0x39A52E, (const uint8_t[]){0x0F,0xB7,0x00,0x55,0x50,0x56,0xE8,0xF7,0x7B,0x00,0x00}, (const uint8_t[]){0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x33,0xC0,0x40}, 11, L"124e-invis-4" },
+        { 0x362391, {0x85}, {0x3B}, 1, L"124e-invis-1" },
+        { 0x362394, {0x84}, {0x85}, 1, L"124e-invis-2" },
+        { 0x39A51B, {0x8B,0x97,0x98,0x01,0x00,0x00}, {0x90,0x90,0x90,0x90,0x90,0x90}, 6, L"124e-invis-3" },
+        { 0x39A52E, {0x0F,0xB7,0x00,0x55,0x50,0x56,0xE8,0xF7,0x7B,0x00,0x00}, {0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x33,0xC0,0x40}, 11, L"124e-invis-4" },
     };
     for (const Def& d : defs) {
         SiteState st;
@@ -820,15 +902,16 @@ static bool resolve124eSites(std::vector<SiteState>& fogSites, std::vector<SiteS
 // g_buildOk 语义是“该版本允许进入补丁流程”（版本命中或字节兜底命中）；
 // 单个特性是否可写还取决于 g_fogSafe/g_unitSafe 以及 setFeatureState 的预校验。
 static void configureProfile(DWORD build) {
-    g_fogSites.clear(); g_unitSites.clear();
-    g_fogSafe = false; g_unitSafe = false; g_activeBuild = 0; g_versionOk = false; g_buildOk = false;
+    g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
+    g_fogSafe = false; g_unitSafe = false; g_heroDotSafe = false; g_heroDotOn = false;
+    g_activeBuild = 0; g_versionOk = false; g_buildOk = false;
     if (build == 52240) {
         g_activeBuild = 52240;
-        resolve127Sites(g_fogSites, g_unitSites);
+        resolve127Sites(g_fogSites, g_unitSites, g_heroDotSites);
         g_versionOk = true; g_buildOk = true;
     } else if (build == 7085) {
         g_activeBuild = 7085;
-        resolve127bSites(g_fogSites, g_unitSites);
+        resolve127bSites(g_fogSites, g_unitSites, g_heroDotSites);
         g_versionOk = true; g_buildOk = true;
     } else if (build == 6401) {
         resolve126Sites(g_fogSites, g_unitSites);
@@ -841,13 +924,13 @@ static void configureProfile(DWORD build) {
         // unknown version resource: fall back to exact code-byte matching
         if (resolve126Sites(g_fogSites, g_unitSites)) { g_activeBuild = 6401; g_buildOk = true; }
         else {
-            g_fogSites.clear(); g_unitSites.clear();
-            if (resolve127Sites(g_fogSites, g_unitSites)) { g_activeBuild = 52240; g_buildOk = true; }
+            g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
+            if (resolve127Sites(g_fogSites, g_unitSites, g_heroDotSites)) { g_activeBuild = 52240; g_buildOk = true; }
             else {
-                g_fogSites.clear(); g_unitSites.clear();
-                if (resolve127bSites(g_fogSites, g_unitSites)) { g_activeBuild = 7085; g_buildOk = true; }
+                g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
+                if (resolve127bSites(g_fogSites, g_unitSites, g_heroDotSites)) { g_activeBuild = 7085; g_buildOk = true; }
                 else {
-                    g_fogSites.clear(); g_unitSites.clear();
+                    g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
                     if (resolve124eSites(g_fogSites, g_unitSites)) { g_activeBuild = 6387; g_buildOk = true; }
                 }
             }
@@ -859,6 +942,7 @@ static void configureProfile(DWORD build) {
     if (!g_buildOk) logw(L"validation failed: no known profile matches detected build %lu", build);
 }
 
+static void setHeroDot(bool on);
 
 // 附着到 war3.exe：
 // 1) 枚举进程名（war3.exe 优先，再尝试常见别名 Warcraft III.exe/Warcraft3.exe），
@@ -922,6 +1006,9 @@ static bool attachGame() {
         // restore any known patched site back to its original bytes now.
         restoreAllSites(g_fogSites, L"fog-cleanup");
         restoreAllSites(g_unitSites, L"unit-cleanup");
+        restoreAllSites(g_heroDotSites, L"herodot-cleanup");
+        g_heroDotOn = false;
+        if (g_cfg.heroDotDefault && isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
         g_espOn = espCalibrated();
         g_lastHealthCheck = GetTickCount();
         if (g_fogSafe && g_unitSafe) setDiag(L"正常：PID %lu，build %lu，站点校验通过，等待开启", pid, g_activeBuild);
@@ -998,7 +1085,7 @@ static void setFog(bool on) {
 
 // 全阵营单位可见开关。
 // - 1.24e/1.26a：操作独立的 g_unitSites。
-// - 1.27a/1.27b：联合“全图视野”的主入口（三站点同开同关），并镜像 g_fogOn。
+// - 1.27a/1.27b：联合“全图视野”的主入口（十二站点同开同关），并镜像 g_fogOn。
 // 注意：部分单位/隐身站点只在本地渲染/可见性计算生效，不向服务器发送任何数据。
 static void setUnitVisibility(bool on) {
     if (isCombinedProfile()) {
@@ -1007,6 +1094,17 @@ static void setUnitVisibility(bool on) {
         return;
     }
     setFeatureState(g_unitSites, on, g_unitOn, g_unitSafe, L"unit");
+}
+
+// 可选“英雄大圆点”开关（仅 1.27a/1.27b 有可选站点）：
+// 独立于 g_fogOn/g_unitOn，由 GUI 复选框或 runtime.cfg hero_dot 控制。
+// setFeatureState 写两个站点（0x3BDBB1 调用重定向 + 代码洞 stub）；关闭时写回 CC/原 call。
+static void setHeroDot(bool on) {
+    if (!isCombinedProfile()) { setDiag(L"提示：英雄大圆点仅支持 1.27a/1.27b profile"); return; }
+    if (g_heroDotSites.empty()) { setDiag(L"错误：当前 profile 没有英雄大圆点站点"); return; }
+    if (!allSitesSafe(g_heroDotSites)) { g_heroDotSafe = false; setDiag(L"错误：英雄大圆点站点字节校验失败，禁止写入"); return; }
+    if (on == g_heroDotOn) return;
+    setFeatureState(g_heroDotSites, on, g_heroDotOn, g_heroDotSafe, L"hero-big-dot");
 }
 
 // 运行期自愈：仅当 currentState==true 时逐点检查。
@@ -1046,6 +1144,7 @@ static void verifyActivePatches() {
     if (isCombinedProfile()) {
         verifyFeatureSites(g_unitSites, g_unitOn, g_unitSafe, L"127-map");
         g_fogOn = g_unitOn;
+        if (g_heroDotOn) verifyFeatureSites(g_heroDotSites, g_heroDotOn, g_heroDotSafe, L"hero-big-dot");
     } else {
         verifyFeatureSites(g_fogSites, g_fogOn, g_fogSafe, L"fog");
         verifyFeatureSites(g_unitSites, g_unitOn, g_unitSafe, L"unit");
@@ -1069,15 +1168,17 @@ static bool espCalibrated() {
 // 未连接/版本不兼容/部分站点字节校验失败时显示对应红色/橙色状态。
 static void updatePanelUi(bool force = false) {
     if (!g_panel || !IsWindow(g_panel) || !IsWindowVisible(g_panel)) return;
-    static int prevAttached = -1, prevBuildOk = -1, prevFog = -1, prevUnit = -1, prevEsp = -1, prevCal = -1, prevSafe = -1, prevVersionOk = -1;
+    static int prevAttached = -1, prevBuildOk = -1, prevFog = -1, prevUnit = -1, prevEsp = -1, prevCal = -1, prevSafe = -1, prevVersionOk = -1, prevHeroDot = -1;
     static DWORD prevPid = 0, prevBuild = 0, prevActive = 0;
     static std::wstring prevDiag;
     const int cal = espCalibrated() ? 1 : 0;
     const int attached = g_proc ? 1 : 0;
     const int buildOk = g_buildOk ? 1 : 0;
     const int safeState = (g_fogSafe ? 1 : 0) | (g_unitSafe ? 2 : 0);
+    static int prevSafeHeroState = -1;
     if (!force && attached == prevAttached && buildOk == prevBuildOk && (int)g_fogOn == prevFog &&
         (int)g_unitOn == prevUnit && (int)g_espOn == prevEsp && cal == prevCal && g_pid == prevPid && safeState == prevSafe &&
+        (int)g_heroDotOn == prevHeroDot && (g_heroDotSafe ? 1 : 0) == prevSafeHeroState &&
         (int)g_versionOk == prevVersionOk && g_detectedBuild == prevBuild && g_activeBuild == prevActive &&
         g_diagText == prevDiag) {
         return;
@@ -1085,11 +1186,13 @@ static void updatePanelUi(bool force = false) {
     prevAttached = attached; prevBuildOk = buildOk; prevPid = g_pid; prevSafe = safeState;
     prevVersionOk = g_versionOk ? 1 : 0; prevBuild = g_detectedBuild; prevActive = g_activeBuild;
     prevFog = g_fogOn; prevUnit = g_unitOn; prevEsp = g_espOn; prevCal = cal;
+    prevHeroDot = g_heroDotOn; prevSafeHeroState = g_heroDotSafe ? 1 : 0;
     prevDiag = g_diagText;
 
     HWND mainBtn = GetDlgItem(g_panel, ID_MAIN);
     HWND fogChk = GetDlgItem(g_panel, ID_CHK_FOG);
     HWND unitChk = GetDlgItem(g_panel, ID_CHK_UNIT);
+    HWND heroChk = GetDlgItem(g_panel, ID_CHK_HERODOT);
     HWND espChk = GetDlgItem(g_panel, ID_CHK_ESP);
     HWND status = GetDlgItem(g_panel, ID_STATUS);
     HWND hintD = GetDlgItem(g_panel, ID_HINT);
@@ -1116,6 +1219,14 @@ static void updatePanelUi(bool force = false) {
             SetWindowTextW(unitChk, L"全阵营单位可见  (Ctrl+Alt+F10)");
             EnableWindow(unitChk, TRUE);
         }
+    }
+    if (heroChk) {
+        SendMessageW(heroChk, BM_SETCHECK, g_heroDotOn ? BST_CHECKED : BST_UNCHECKED, 0);
+        bool heroAvailable = isCombinedProfile() && !g_heroDotSites.empty() && g_heroDotSafe;
+        EnableWindow(heroChk, heroAvailable ? TRUE : FALSE);
+        if (heroAvailable) SetWindowTextW(heroChk, L"英雄大圆点（可选，独立开关，比普通单位大）");
+        else if (isCombinedProfile()) SetWindowTextW(heroChk, L"英雄大圆点（可选，站点校验失败）");
+        else SetWindowTextW(heroChk, L"英雄大圆点（仅 1.27a/1.27b 可选）");
     }
     if (espChk) {
         SendMessageW(espChk, BM_SETCHECK, g_espOn ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1410,6 +1521,54 @@ static void renderOverlay() {
     ReleaseDC(g_overlay, screen);
 }
 
+#ifdef KKR_DIAG_DUMP
+// 诊断构建专用：把 1.27a updateMiniMap 使用的两个单位列表及其对象标志导出到 exe 同目录
+// unitdump.txt（ASCII 十六进制/十进制），用于确认视野外英雄是在列表阶段就被排除，
+// 还是在循环内被某个标志位过滤。仅在定义了 KKR_DIAG_DUMP 的测试 exe 中编译调用。
+static DWORD g_lastDiagDumpTick = 0;
+static void dumpUnitDiagIfDue() {
+    if (!g_proc || g_activeBuild != 52240) return;
+    DWORD now = GetTickCount();
+    if (now - g_lastDiagDumpTick < 2000) return;
+    g_lastDiagDumpTick = now;
+    std::wstring path = g_exeDir + L"\\unitdump.txt";
+    FILE* f = _wfopen(path.c_str(), L"w");
+    if (!f) return;
+    uint32_t ui = 0, obj = 0, cnt1 = 0, arr1 = 0, cnt2 = 0, arr2 = 0;
+    read32(g_gameDll + 0xBE6350, ui);
+    if (ui) read32(ui + 0x3BC, obj);
+    if (obj) {
+        read32(obj + 0x604, cnt1); read32(obj + 0x608, arr1);
+        read32(obj + 0x654, cnt2); read32(obj + 0x658, arr2);
+    }
+    fprintf(f, "DisplayHelper v1.10 DIAG unitdump tick=%lu pid=%lu base=%08X ui=%08X obj=%08X\n",
+        (unsigned long)now, (unsigned long)g_pid, (unsigned)g_gameDll, ui, obj);
+    fprintf(f, "list1 (+0x600) count=%lu arr=%08X\n", (unsigned long)cnt1, arr1);
+    fprintf(f, "list2 (+0x650) count=%lu arr=%08X\n", (unsigned long)cnt2, arr2);
+    auto dumpList = [&](const char* tag, uint32_t cnt, uint32_t arr) {
+        if (!arr || cnt > 3000) { fprintf(f, "list %s invalid/skipped count=%lu arr=%08X\n", tag, (unsigned long)cnt, arr); return; }
+        for (uint32_t i = 0; i < cnt; ++i) {
+            uint32_t p = 0;
+            if (!read32(arr + i * 4, p) || !p) continue;
+            uint32_t f20 = 0, f30 = 0, f5c = 0, f280 = 0;
+            uint32_t v2c = 0, v48 = 0, b5f = 0, b60 = 0;
+            float px = 0.0f, py = 0.0f;
+            read32(p + 0x20, f20); read32(p + 0x30, f30); read32(p + 0x5c, f5c); read32(p + 0x280, f280);
+            read32(p + 0x2c, v2c); read32(p + 0x48, v48);
+            uint8_t bb = 0;
+            if (readMem(p + 0x5f, &bb, 1)) b5f = bb;
+            if (readMem(p + 0x60, &bb, 1)) b60 = bb;
+            readFloat(p + 0x284, px); readFloat(p + 0x288, py);
+            fprintf(f, "%s[%lu] p=%08X f20=%08X f30=%08X f5c=%08X f280=%08X v2c=%04X v48=%04X b5f=%02X b60=%02X pos=%.1f,%.1f\n",
+                tag, (unsigned long)i, p, f20, f30, f5c, f280, v2c & 0xffff, v48 & 0xffff, b5f, b60, px, py);
+        }
+    };
+    dumpList("L1", cnt1, arr1);
+    dumpList("L2", cnt2, arr2);
+    fclose(f);
+}
+#endif
+
 // 叠加窗口消息处理：
 //   WM_TIMER(TIMER_RENDER)：pollHotkeys -> 若无附着/窗口失效则 attach/detach ->
 //     若游戏进程退出则 detach -> 否则 verifyActivePatches + renderOverlay ->
@@ -1430,6 +1589,9 @@ static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             } else {
                 verifyActivePatches();
                 renderOverlay();
+#ifdef KKR_DIAG_DUMP
+                if (g_fogOn) dumpUnitDiagIfDue();
+#endif
             }
             updatePanelUi();
         }
@@ -1459,18 +1621,19 @@ static void copyDiagnostics(HWND owner) {
     if (g_cfg.panelHotkeyVk) hotkeyName(g_cfg.panelHotkeyVk, k1, _countof(k1));
     wchar_t buf[1200];
     fmtw(buf, _countof(buf),
-        L"DisplayHelper v1.9 诊断信息\r\n"
+        L"DisplayHelper v1.10 诊断信息\r\n"
         L"状态: %s\r\n"
         L"诊断: %s\r\n"
         L"PID: %lu  Game.dll base: 0x%08lX  size: 0x%X\r\n"
         L"detectedBuild=%lu activeBuild=%lu versionOk=%d buildOk=%d\r\n"
         L"fogSafe=%d unitSafe=%d fogOn=%d unitOn=%d\r\n"
+        L"heroDotSafe=%d heroDotOn=%d\r\n"
         L"panelHotkey=%s altPanel(Ctrl+Alt+Q)=%d\r\n",
         g_statusSnapshot.empty() ? L"(尚未刷新)" : g_statusSnapshot.c_str(),
         g_diagText.c_str(), (unsigned long)g_pid, (unsigned long)g_gameDll, (unsigned)g_gameSize,
         (unsigned long)g_detectedBuild, (unsigned long)g_activeBuild,
         g_versionOk ? 1 : 0, g_buildOk ? 1 : 0, g_fogSafe ? 1 : 0, g_unitSafe ? 1 : 0,
-        g_fogOn ? 1 : 0, g_unitOn ? 1 : 0, k1, g_cfg.altPanelHotkey ? 1 : 0);
+        g_fogOn ? 1 : 0, g_unitOn ? 1 : 0, g_heroDotSafe ? 1 : 0, g_heroDotOn ? 1 : 0, k1, g_cfg.altPanelHotkey ? 1 : 0);
     // 若主热键为空且备用热键关闭，把 k2 也显示出来便于人工核对配置。
     (void)k2;
     if (!OpenClipboard(owner)) { setDiag(L"错误：OpenClipboard 失败 err=%lu", GetLastError()); return; }
@@ -1520,12 +1683,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         makePanelChild(hwnd, L"STATIC", L"单项控制", SS_LEFT, 24, 182, 384, 22, 0, g_boldFont);
         makePanelChild(hwnd, L"BUTTON", L"战争迷雾移除  (Ctrl+Alt+F9)", BS_AUTOCHECKBOX | BS_TEXT, 24, 208, 384, 24, ID_CHK_FOG, g_uiFont);
         makePanelChild(hwnd, L"BUTTON", L"全阵营单位可见  (Ctrl+Alt+F10)", BS_AUTOCHECKBOX | BS_TEXT, 24, 238, 384, 24, ID_CHK_UNIT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"ESP 叠加", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_ESP, g_uiFont);
-        makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 306, 384, 44, ID_HINT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 368, 186, 38, ID_REATTACH, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 368, 186, 38, ID_QUIT, g_uiFont);
-        makePanelChild(hwnd, L"STATIC", L"诊断：等待 war3.exe 启动", SS_LEFT | SS_NOPREFIX, 24, 424, 384, 46, ID_DIAG, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"复制诊断信息", BS_PUSHBUTTON | BS_TEXT, 24, 474, 384, 34, ID_COPY_DIAG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"英雄大圆点（可选，仅 1.27a/1.27b）", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_HERODOT, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"ESP 叠加", BS_AUTOCHECKBOX | BS_TEXT, 24, 298, 384, 24, ID_CHK_ESP, g_uiFont);
+        makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 336, 384, 44, ID_HINT, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 398, 186, 38, ID_REATTACH, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 398, 186, 38, ID_QUIT, g_uiFont);
+        makePanelChild(hwnd, L"STATIC", L"诊断：等待 war3.exe 启动", SS_LEFT | SS_NOPREFIX, 24, 454, 384, 46, ID_DIAG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"复制诊断信息", BS_PUSHBUTTON | BS_TEXT, 24, 504, 384, 34, ID_COPY_DIAG, g_uiFont);
         return 0;
     }
     case WM_CTLCOLORSTATIC: {
@@ -1568,6 +1732,7 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             } else {
                 setFog(true);
                 setUnitVisibility(true);
+                if (g_cfg.heroDotDefault && isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;
@@ -1585,6 +1750,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             updatePanelUi(true);
             return 0;
         }
+        case ID_CHK_HERODOT: {
+            bool want = SendMessageW(GetDlgItem(hwnd, ID_CHK_HERODOT), BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (want && !tryAttach()) { updatePanelUi(true); return 0; }
+            setHeroDot(want);
+            updatePanelUi(true);
+            return 0;
+        }
         case ID_CHK_ESP: {
             bool want = SendMessageW(GetDlgItem(hwnd, ID_CHK_ESP), BM_GETCHECK, 0, 0) == BST_CHECKED;
             if (!espCalibrated()) {
@@ -1596,15 +1768,18 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             updatePanelUi(true);
             return 0;
         }
-        case ID_REATTACH:
+        case ID_REATTACH: {
+            bool keepHeroDot = g_heroDotOn || g_cfg.heroDotDefault;
             detachGame();
             attachGame();
             if (g_proc && g_buildOk) {
                 setFog(true);
                 setUnitVisibility(true);
+                if (keepHeroDot && isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;
+        }
         case ID_COPY_DIAG: copyDiagnostics(hwnd); return 0;
         case ID_QUIT: DestroyWindow(hwnd); PostQuitMessage(0); return 0;
         }
@@ -1720,7 +1895,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
     RegisterClassExW(&pwc);
     const DWORD panelStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const DWORD panelExStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-    RECT panelRect{ 0, 0, 432, 522 };
+    RECT panelRect{ 0, 0, 432, 552 };
     AdjustWindowRectEx(&panelRect, panelStyle, FALSE, panelExStyle);
     g_panel = CreateWindowExW(panelExStyle, g_panelClass.c_str(), L"DOTA1 开图控制台",
         panelStyle, 100, 80, panelRect.right - panelRect.left, panelRect.bottom - panelRect.top, nullptr, nullptr, hi, nullptr);
