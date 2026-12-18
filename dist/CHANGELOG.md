@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.9 文档补充 — 2026-12-18
+- 新增 KK 平台“小地图不显示敌方英雄”排查说明：KK 游戏设置需打开 **新版 UI 效果**（官方 FAQ），本工具只改可见性，不改平台 UI 设置。
+
 ## v1.9 — 2026-12-18
 - 新增一键编译脚本：`build.sh`（macOS/Linux 用 Zig 0.11 交叉编译 x86+x64，自动装 Zig、生成 SHA-256 与 zip）、`build_windows.bat`（MSVC/CMake 原生 x86/x64）、`build_mingw.bat`（MinGW-w64 x86）。
 - 更新 `CMakeLists.txt`：目标名 `DisplayHelper`，补齐链接库 `psapi version user32 gdi32 shell32 advapi32`，MSVC 用静态 CRT `/MT`，非 MSVC 定义 `KKR_WINMAIN_WRAPPER` 并静态链接运行库。

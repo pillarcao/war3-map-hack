@@ -10,6 +10,14 @@ DisplayHelper_x64.exe    Windows x64 GUI (MSVCRT, 备用)
 - 1.26.0.6401（1.26a）：保留的双开关 profile，静态校验。
 - 其它版本/Reforged 1.36（无 Game.dll）：显示“不兼容”，不写入任何补丁。
 
+■ KK 小地图不显示敌方英雄（先查设置）
+- KK 平台若关闭“新版 UI 效果”，小地图不显示英雄图标/头像（普通单位仍显示为点）。
+- 打开：KK 平台右上角设置 → 魔兽争霸III → 游戏设置 → 勾选“新版 UI 效果”，
+  完全退出对局/重启游戏后再进 DOTA 6.83d 开启本工具。
+- 官方 FAQ：https://www.kkdzpt.com/article/arA8nJDMfcnGMXKXFHHCEg
+  原文：“游戏设置-打开新版UI效果，即可体验新版效果（显示小地图头像、英雄名字）”。
+- 本工具只改 Game.dll 可见性分支，不改平台 UI 设置；开启新版 UI 后英雄图标才会显示。
+
 ■ 快速使用
 1. 进入 KK / 11 / 16 平台的 DOTA1 6.83d 对局（建议游戏窗口化/无边框）。
 2. 运行 DisplayHelper.exe（建议右键“以管理员身份运行”，程序也会自动请求 UAC）。

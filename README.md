@@ -25,6 +25,22 @@ Windows x86/x64 外部进程工具：`OpenProcess` + `ReadProcessMemory` / `Writ
 
 ---
 
+## 1.1 KK 平台小地图不显示敌方英雄（先查这个设置）
+
+KK 的 DOTA 专区默认可能关闭“新版 UI 效果”，此模式下小地图不绘制英雄头像/英雄图标（其他普通单位仍显示为颜色点）。这是平台/游戏 UI 设置，不是开图补丁没生效。
+
+解决步骤（官方 FAQ 链接见第 9 节）：
+
+1. 打开 KK 官方对战平台 → 右上角 **设置/齿轮** → **魔兽争霸III** → **游戏设置**（DOTA 专区 / 经典对战模式）；
+2. 勾选 **新版 UI 效果**；
+3. 完全退出当前对局/重启游戏后重新进入 DOTA 6.83d，再开启本工具。
+
+开启新版 UI 后，小地图才会显示英雄头像与英雄名字；本工具只修改 `Game.dll` 的可见性分支（主视野/小地图单位/隐身），不会修改平台 UI 设置。官方说明原文：“如何显示小地图英雄图标 — 解决方案：游戏设置-打开新版UI效果，即可体验新版效果（显示小地图头像、英雄名字）”。
+
+若已打开新版 UI 效果且重启游戏后敌方英雄仍不显示，请点控制台“复制诊断信息”记录 `activeBuild` 与站点状态（1.27a/1.27b 的 `HideHeroMinimap` 英雄标记由 `0x3bf110` 路径控制，需要按实际 Game.dll 再定位额外补丁）。
+
+---
+
 ## 2. 快速开始
 
 1. 进入平台（KK/11/16）的 DOTA 6.83d 对局，建议游戏窗口化/无边框。
@@ -298,3 +314,4 @@ objdump -p dist/DisplayHelper.exe | grep 'DLL Name'          # 应只有系统 D
 - `m5home` 论坛公开 1.24e `HackOn_124E/HackOff_124E` 内存补丁表。
 - 官方 Blizzard `War3TFT_127b_English.exe`：提取官方 `Game.dll 1.27.1.7085` 并校验 SHA-256。
 - `Hr0ffT/W3ManaBars`、`Still4/War3Trainer`：1.26a/1.27a/1.27b build 与 ImageBase 参考。
+- KK 官方 FAQ《DotA专区常见问题解答》第 4 条（小地图英雄图标需游戏设置打开新版 UI 效果）：<https://www.kkdzpt.com/article/arA8nJDMfcnGMXKXFHHCEg>
