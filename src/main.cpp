@@ -16,7 +16,7 @@
 //                 代码站点见 resolve126Sites()。
 //   build 52240 = War3 1.27.0.52240（1.27a，KK 实测通过；16 平台官方要求版本）
 //                 单一联合特性“全图视野（主视野 + 小地图 + 隐身）”
-//                 十二处补丁见 resolve127Sites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 2 个英雄大圆点站点）。
+//                 十三处补丁见 resolve127Sites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 1 个背景全清站点 + 2 个可选项）。
 //   build 7085  = War3 1.27.1.7085（1.27b，11 平台可切换版本）
 //                 单一联合特性，十二处补丁见 resolve127bSites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 2 个英雄大圆点站点）。
 //
@@ -722,7 +722,7 @@ static bool resolve126Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
 // 1.27.0.52240 profile. Code sites verified against Game.dll 1.27.0.52240 bytes and the
 // public iseethedead 1.27 maphack patch table (all four sites documented there; the
 // click-bypass site 0x6516A3 is intentionally NOT applied here - view only, no fog clicks).
-// 1.27.0.52240（1.27a）profile：联合十二站点（v1.10 起），全部放入 unitSites，fogSites 留空。
+// 1.27.0.52240（1.27a）profile：1.27a 联合主特性十一站点 + 可选两站点（v1.10 起），全部放入 unitSites，fogSites 留空。
 // 源字节已对照 1.27.0.52240 Game.dll 样本与公开 iseethedead 1.27 patch 表：
 //   0x1BFEE5 75 34  jne -> EB 34  main map: always draw offscreen unit/model
 //   0x370AD3 74 26  je  -> EB 26  invisible-unit visibility bypass
@@ -739,6 +739,8 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
     static const uint8_t jne6_a[6] = {0x0F,0x85,0x7A,0x04,0x00,0x00}; // +0x280 alt-icon skip
     static const uint8_t jne6_b[6] = {0x0F,0x85,0x70,0x04,0x00,0x00}; // +0x60 bit0 skip
     static const uint8_t jne6_c[6] = {0x0F,0x85,0x61,0x04,0x00,0x00}; // HideOnMinimap skip
+    static const uint8_t fullclear_o[6] = {0x0F,0x84,0x0E,0x01,0x00,0x00}; // je 0x3BAAB6
+    static const uint8_t fullclear_p[6] = {0xE9,0x0F,0x01,0x00,0x00,0x90}; // jmp 0x3BAAB6 unconditionally
     static const uint8_t je6_d[6]  = {0x0F,0x84,0xAC,0x04,0x00,0x00}; // +0x20 bit1 visibility skip
     static const uint8_t je2[2]    = {0x74,0x2F}; // invisible/hidden +0x5F block
     static const uint8_t jmp2[2]   = {0xEB,0x2F};
@@ -764,6 +766,9 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
         { 0x3BDB47, jne6_b, nop6, 6, L"127-hero-unit60-skip" },
         { 0x3BDB56, jne6_c, nop6, 6, L"127-hero-hideon-skip" },
         { 0x3BF110, herodot_o, herodot_p, 3, L"127-hero-as-dot" },
+        // v1.10 trail fix: always take full 256x256 background restore path before updateMiniMap
+        // (prevents unit dots in fog from persisting after move/death).
+        { 0x3BA9A2, fullclear_o, fullclear_p, 6, L"127-minimap-fullclear" },
     };
     for (const Def& d : defs) {
         std::vector<uint8_t> orig(d.orig, d.orig + d.n), pat(d.patch, d.patch + d.n);
