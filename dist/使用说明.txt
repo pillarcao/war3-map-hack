@@ -1,92 +1,37 @@
-DisplayHelper.exe        Windows x86 GUI (MSVCRT, 主程序)
-DisplayHelper_x64.exe    Windows x64 GUI (MSVCRT, 备用)
-版本：v1.10（2026-12-18）   详细维护文档见压缩包内 README.md / CHANGELOG.md
-编译：macOS/Linux 运行 ./build.sh；Windows 运行 build_windows.bat（MSVC）或 build_mingw.bat（MinGW）
+Display Control v1.11-detection（基于 v1.10-deadfix 的防检测分支）
+x86: DisplayHelper.exe (318,976 bytes)   x64: DisplayHelper_x64.exe (284,160 bytes)
 
-■ 支持版本（按 Game.dll build 自动识别）
-- 1.27.0.52240（1.27a）：KK、16 平台常用；已在 Windows VM + KK 实测通过。
-- 1.27.1.7085（1.27b）：11 平台 1.27b 模式；按官方 Game.dll 模式匹配，未实机验证。
-- 1.24.4.6387（1.24e）：11 平台经典 DOTA 房；来自公开 1.24e 补丁/原字节表，未实机验证。
-- 1.26.0.6401（1.26a）：保留的双开关 profile，静态校验。
-- 其它版本/Reforged 1.36（无 Game.dll）：显示“不兼容”，不写入任何补丁。
+■ 版本定位
+- 本分支不影响 v1.10 main；包含 v1.10-deadfix 的原生英雄小地图图标 + 0x3BAAD0 整幅背景恢复修复。
+- 1.27a 主特性 6 个必选站点：0x1BFEE5 / 0x370AD3 / 0x3BD7E5 / 0x3BA9A2 / 0x3BAAD0 / 0x3BF12B。
+- 1.27b 主特性 5 个必选：0x1DDAF5 / 0x38E263 / 0x3DAEF5 / 0x3D81E0 / 0x3DC83B。
 
-■ KK 小地图不显示敌方英雄（v1.10 已修复）
-- v1.10 的 1.27a/1.27b 联合“全图视野”新增 7 个小地图英雄过滤绕过补丁（主功能 1.27a 11 必选站点（含残影修复）/ 1.27b 10 必选站点），另有 2 个可选英雄大圆点站点（默认关闭，GUI/配置开启）：
-  1.27a: 0x3BDBC3 74 2F→EB 2F；0x3BDB3D/0x3BDB47/0x3BDB56 jne→NOP×6；
-          0x3BDB11 je→NOP×6；0x3BF12B 75 06→90 90；
-  1.27b: 0x3DB2D3 / 0x3DB221 / 0x3DB24D / 0x3DB257 / 0x3DB266 / 0x3DC820。
-- 关闭开图时这 4 处会恢复原字节；请在 WIN10/11 实机测试：敌方英雄应至少显示为彩色圆点/图标。
-- 若开启“新版 UI 效果”（KK 设置 → 魔兽争霸III → 游戏设置），可额外显示英雄头像/名字；
-  官方 FAQ：https://www.kkdzpt.com/article/arA8nJDMfcnGMXKXFHHCEg
+■ v1.11 检测面优化
+- 长期游戏句柄仅 PROCESS_VM_READ|PROCESS_QUERY_INFORMATION；写代码页时临时 OpenProcess(VM_READ|VM_WRITE|VM_OPERATION|QUERY)，写完立即关闭。
+- auto_elevate=1（默认，自动 UAC 同 v1.10）；可设 0 手动管理员；isUserAdmin() 用 TokenElevation 判定；attachGame 保留启用自身 SeDebugPrivilege。
+- 默认不创建可见 overlay：HWND_MESSAGE 消息窗承载 TIMER；仅 draw_status=1 或 [esp] enabled=1 才创建顶置分层窗口。
+- 中性界面：Display Control / 开启显示 / 关闭显示 / 视野增强 / 单位显示增强 / 叠加辅助；互斥量 Local\DispCtl_5a1f。
+- 实验 data_only=1（仅 1.27a）：只写 FogEnable/FogMaskEnable，不写 .text；默认 0，未实机验证。
 
-■ 小地图残影修复（v1.10 本地修复版）
-- 解决小地图部分单位移动后旧圆点未及时消失、死亡单位留下痕迹：
-  1.27a 新增 0x3BA9A2 `je 0x3BAAB6` → 无条件 `jmp 0x3BAAB6`（每帧整幅 0x40000 字节背景恢复）。
-- 该修复仅 1.27a；1.27b 需另测后同步。
+■ 界面（3 个复选框）
+- 视野增强 (Ctrl+Alt+F9)
+- 单位显示增强 (Ctrl+Alt+F10)
+- 叠加辅助（ESP 未标定默认禁用）
+不再有英雄圆点/英雄大圆点选项；英雄使用原生图标。
 
-■ 实测状态
-- v1.10 已在 KK + War3 1.27.0.52240 实测：视野外敌方英雄显示、可选“英雄大圆点”勾选/取消通过。
+■ 使用
+1. 进入 KK / 11 / 16 的 DOTA1 对局，建议窗口化/无边框。
+2. 运行 DisplayHelper.exe；默认自动 UAC（如关闭 auto_elevate 则右键以管理员身份运行）。
+3. 点“开启显示”写入当前 profile 站点；再点“关闭显示”恢复原字节。
+4. 退出点“退出并恢复补丁”；右上角 X 仅隐藏到后台。
+5. 诊断区显示状态；可“复制诊断信息”反馈。
+
+■ 配置 runtime.cfg（可选）
+- [runtime] auto_elevate=1 默认自动提权；0=手动管理员。
+- [runtime] data_only=0 默认关；1=1.27a 数据-only 实验。
+- panel_hotkey_vk=0x2D (Insert)，panel_alt_hotkey=1 (Ctrl+Alt+Q)。
+- draw_status=0 默认不创建可见 overlay。
+
+■ 验证状态
+- v1.10 原生图标/小地图残影修复经用户实测反馈；v1.11 检测面优化与 data_only 尚未在 Windows VM 重新验证。
 - 1.24e/1.27b/1.26a、x64 版未单独实机验证。
-
-■ 英雄图标（原生专用，已去掉圆点/大圆点逻辑）
-- 仅保留原生英雄图标：1.27a NOP 0x3BF12B（75 06 -> 90 90），1.27b NOP 0x3DC83B；不写 0x3BF110/0x3DC820，不再有普通英雄圆点或英雄大圆点。
-- 已移除全部 legacy 过滤绕过站点（含 0x3BDB07/0x3BDB47 等），恢复死亡/隐藏对象原跳过逻辑，修复死亡英雄图标/圆点残留。
-- 主特性：1.27a 6 个必选站点（原 3 + 0x3BA9A2 + 0x3BAAD0 + 0x3BF12B）；1.27b 5 个（原 3 + 0x3D81E0 + 0x3DC83B）。
-- 新增 0x3BAAD0（1.27b 0x3D81E0）74 18 -> EB 18：每帧强制整幅 0x40000 字节背景恢复，修复普通小兵/单位移动残影。
-
-■ 快速使用
-1. 进入 KK / 11 / 16 平台的 DOTA1 6.83d 对局（建议游戏窗口化/无边框）。
-2. 运行 DisplayHelper.exe（建议右键“以管理员身份运行”，程序也会自动请求 UAC）。
-3. 控制台显示“已连接 … 开图：未开启”时不会自动开图；点击“一键开启开图”。
-   - 1.27a/1.27b：联合“全图视野（主视野 + 小地图 + 隐身）”，三个补丁一起开关。
-   - 1.24e/1.26a：两个独立复选框（迷雾移除 / 全阵营单位可见）。
-   - 全部开启后大按钮变为“关闭开图”，点击后写回全部原始字节。
-4. 正常退出：点“退出并恢复补丁”。右上角 X 只隐藏到后台，不会退出。
-5. 重开游戏进程/换对局后若状态变成“未开启”，点“重新连接 / 重新应用”或再点“一键开启开图”。
-
-■ 热键（默认）
-- Insert              显示/隐藏控制台（全局边沿触发；隐藏或最小化后按一次恢复并置顶前台）
-- Ctrl + Alt + Q      备用面板显隐组合（默认同时启用；可在 runtime.cfg 关闭）
-- Ctrl + Alt + F9    1.27a/1.27b：切换联合“全图视野”；1.24e/1.26a：切换迷雾移除
-- Ctrl + Alt + F10   1.27a/1.27b：与 F9 等价；1.24e/1.26a：切换单位可见
-- Ctrl + Alt + F11   ESP 开关（偏移未标定，默认禁用）
-说明：F9/F10/F11 仅在 war3.exe 或控制台为前台时响应；Insert 与 Ctrl+Alt+Q 全局响应。
-没有 Insert 键的笔记本：用 Fn 映射的 Insert、关闭 NumLock 的小键盘 0、Win+R→osk→Ins，
-或在 exe 同目录建立 runtime.cfg 写：
-  [runtime]
-  panel_hotkey_vk=0x2D    ; 默认 Insert；改成其它虚拟键码；0=停用主热键
-  panel_alt_hotkey=1      ; 允许 Ctrl+Alt+Q 备用（0=关闭）
-（示例 VK：0x2C=PrintScreen，0x7A=F11；改前用 osk/键盘测试确认不冲突）
-
-■ v1.9 一键编译（新增）
-- macOS/Linux：./build.sh（自动装 Zig 0.11；生成 x86+x64、SHA-256、zip）
-- Windows MSVC：build_windows.bat（需 CMake + VS Build Tools；build_windows.bat x64 构建 x64）
-- Windows MinGW：build_mingw.bat（需 i686-w64-mingw32-g++）
-- 详细说明见 README.md 第 7 节。
-
-■ v1.8 图形界面新增
-- 底部“诊断”区实时显示最近状态/错误（红色错误、绿色正常、深蓝提示），例如：
-    错误：OpenProcess(PID 1234) 失败 err=5（请以管理员运行；err=5 通常为平台拒绝句柄）
-    错误：VirtualProtectEx 失败 0x6F740930 err=5（代码页不可写/被平台拦截）
-    错误：1.27a profile 站点 127-mainmap 字节不符 RVA=0x1BFEE5
-    正常：PID 1234，build 52240，站点校验通过，等待开启
-- “复制诊断信息”按钮：一键复制状态行、诊断、PID、Game.dll base/size、detectedBuild/activeBuild、
-  versionOk/buildOk/fogSafe/unitSafe、开关状态与热键配置到剪贴板，便于反馈。
-- 热键提示会随 runtime.cfg 的面板热键设置动态显示。
-
-■ 启动失败/不兼容排查
-1. 把 exe 复制到虚拟机本地磁盘（如 C:\Tools\）运行，不要从 Mac 共享目录/网络盘直接双击。
-2. 文件右键属性 → 勾选“解除锁定”；SmartScreen 提示时选“更多信息→仍要运行”。
-3. 先试 x86 版；Windows 11 ARM/64 位仍无窗口再试 x64 版。
-4. 进阶日志：cmd 进入 exe 目录：
-     set KKR_DEBUG=1
-     DisplayHelper.exe
-   生成 runtime.log；重点看 attached…build=…、profile: detectedBuild/activeBuild、DIAG:、
-   xxx profile: site failed … RVA=0x…、OpenProcess/VirtualProtectEx failed。
-5. 若显示“版本资源异常，字节匹配 X”：版本资源被改写但代码站点匹配，允许使用。
-   若显示“不兼容”或“部分指令字节校验失败”：对应平台 Game.dll 不在 profile 表中，程序拒绝写入。
-6. 强杀工具不会立即恢复补丁字节；下次启动并附着时会识别并清理残留补丁；或先退游戏清除内存修改。
-
-■ 构建/维护
-源码 src/main.cpp 有完整注释与“新增版本 profile 七步流程”；详细 README/CHANGELOG 同包。
-发布版用 Zig 0.11 x86/x64 MSVCRT 目标交叉编译，导入表不含 api-ms-win-crt-*。

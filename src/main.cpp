@@ -15,10 +15,10 @@
 //                 两个独立开关：迷雾 getter 0x740930 / 单位可见 0x3A1563
 //                 代码站点见 resolve126Sites()。
 //   build 52240 = War3 1.27.0.52240（1.27a，KK 实测通过；16 平台官方要求版本）
-//                 单一联合特性“全图视野（主视野 + 小地图 + 隐身）”
-//                 十三处补丁见 resolve127Sites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 1 个背景全清站点 + 2 个可选项）。
+//                 主特性“显示增强”（v1.11 最小 5 个必选站点：主视野/隐身/小地图/英雄圆点/整幅背景恢复）
+//                 + 2 个可选英雄大圆点站点；见 resolve127Sites()。
 //   build 7085  = War3 1.27.1.7085（1.27b，11 平台可切换版本）
-//                 单一联合特性，十二处补丁见 resolve127bSites()（v1.10 起含 7 个小地图英雄过滤绕过站点 + 2 个英雄大圆点站点）。
+//                 主特性 4 个必选站点 + 2 个可选英雄大圆点站点；见 resolve127bSites()。
 //
 // 不在表内的版本/build、或版本资源读不到且代码字节不匹配的，一律拒绝写入。
 // 1.27a 的点击旁路（1.27a RVA 0x6516A3, 75->EB）故意不使用：只显示，不开放迷雾点击。
@@ -32,7 +32,7 @@
 //   memory access                      ReadProcessMemory / VirtualProtectEx / AOB 扫描
 //   attach / detach                    发现进程、找 Game.dll、读 PE 版本、校验 profile
 //   features                           setFeatureState / 开图开关 / 500ms 自愈
-//   ESP math / drawEsp                 可选 ESP（默认未标定、关闭）
+//   overlay math / drawEsp             可选叠加辅助（默认未标定、不创建可见 overlay）
 //   hotkeys                            纯轮询热键（不用 RegisterHotKey）
 //   overlay                            GDI 分层透明叠加窗口、WM_TIMER 渲染
 //   control panel                      标准 Win32 控件图形控制台
@@ -196,8 +196,10 @@ struct Config {
     // altPanelHotkey 开启时额外允许 Ctrl+Alt+Q 作为备用面板显隐组合（两者任一触发）。
     uint32_t panelHotkeyVk = VK_INSERT;
     bool altPanelHotkey = true;
+    bool autoElevate = true;       // v1.11 可配置：默认像 v1.10 一样自动请求 UAC；0=手动右键管理员
     bool heroDotDefault = false;   // v1.10 可选英雄大圆点：默认关；用户可在界面/配置开启
-    bool nativeHeroIcon = true;    // v1.10-deadfix：默认原生英雄图标；false=普通圆点模式
+    bool nativeHeroIcon = true;    // v1.10-deadfix：默认原生英雄图标（保留兼容配置）
+    bool dataOnly = false;         // v1.11 实验：1.27a 数据-only 迷雾原型（不写 .text，默认关）
 
     // --- 叠加层 ---
     bool drawStatus = false;        // 是否在叠加层顶部画调试状态文字，默认关
@@ -234,6 +236,9 @@ static bool g_panelVisible = false;
 
 static bool g_fogOn = false, g_unitOn = false, g_espOn = false;
 static bool g_heroDotOn = false, g_heroDotSafe = false; // 可选英雄大圆点（独立于全图视野）
+static bool g_dataOnlyActive = false; // v1.11 实验：当前会话使用数据-only 原型
+static bool g_dataFogSaved = false;
+static uint32_t g_dataFogOrig = 0, g_dataMaskOrig = 0;
 static bool g_buildOk = true;       // 是否允许进入补丁流程：版本匹配 或 profile 全部字节通过校验
 static bool g_versionOk = false;     // PE 版本资源是否精确等于当前 profile 的 build
 static DWORD g_detectedBuild = 0;    // 从磁盘 Game.dll 版本资源读到的 build（0 表示读取失败）
@@ -416,8 +421,10 @@ static void loadConfig() {
     // 0 表示禁用主热键（此时若 alt 也关则只能用 GUI 按钮恢复/隐藏）。
     g_cfg.panelHotkeyVk = iniNum(L"runtime", L"panel_hotkey_vk", VK_INSERT);
     g_cfg.altPanelHotkey = iniBool(L"runtime", L"panel_alt_hotkey", true);
+    g_cfg.autoElevate = iniBool(L"runtime", L"auto_elevate", true);
     g_cfg.heroDotDefault = iniBool(L"runtime", L"hero_dot", false);
     g_cfg.nativeHeroIcon = iniBool(L"runtime", L"native_hero_icon", true);
+    g_cfg.dataOnly = iniBool(L"runtime", L"data_only", false);
 }
 
 // 尝试为当前进程启用 SeDebugPrivilege：对以管理员身份运行但访问被拒的
@@ -453,33 +460,79 @@ static bool readFloat(uintptr_t addr, float& v) { return readMem(addr, &v, 4); }
 // captureOriginal 目前调用点都传 false（原字节来自 profile 常量而非运行时盲读），
 // 接口保留给数据站点/未来扩展。任何一步失败返回 false 并 logw。
 static bool writeProtected(uintptr_t addr, const void* data, size_t n, bool captureOriginal, std::vector<uint8_t>& orig) {
-    if (!g_proc || !addr || !data || !n) return false;
+    if (!g_pid || !addr || !data || !n) return false;
+    // 检测面优化（v1.11）：不长期持有 VM_WRITE/VM_OPERATION 句柄；
+    // 每次需要写代码页时临时 OpenProcess，写完立即关闭。日常只保留只读 g_proc。
+    HANDLE h = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, g_pid);
+    if (!h) {
+        DWORD e = GetLastError();
+        setDiag(L"错误：写入句柄 OpenProcess(PID %lu) 失败 err=%lu（v1.11 不再自动提权；请右键“以管理员身份运行”）", (unsigned long)g_pid, e);
+        return false;
+    }
     DWORD oldProt = 0;
-    if (!VirtualProtectEx(g_proc, (LPVOID)addr, n, PAGE_EXECUTE_READWRITE, &oldProt)) {
+    if (!VirtualProtectEx(h, (LPVOID)addr, n, PAGE_EXECUTE_READWRITE, &oldProt)) {
         setDiag(L"错误：VirtualProtectEx 失败 0x%08X err=%lu（代码页不可写/被平台拦截）", (unsigned)addr, GetLastError());
+        CloseHandle(h);
         return false;
     }
     bool ok = true;
     if (captureOriginal) {
         orig.resize(n);
         SIZE_T got = 0;
-        if (!ReadProcessMemory(g_proc, (LPCVOID)addr, orig.data(), n, &got) || got != n) {
+        if (!ReadProcessMemory(h, (LPCVOID)addr, orig.data(), n, &got) || got != n) {
             ok = false;
             setDiag(L"错误：读取原字节失败 0x%08X err=%lu", (unsigned)addr, GetLastError());
         }
     }
     if (ok) {
         SIZE_T put = 0;
-        if (!WriteProcessMemory(g_proc, (LPVOID)addr, data, n, &put) || put != n) {
+        if (!WriteProcessMemory(h, (LPVOID)addr, data, n, &put) || put != n) {
             ok = false;
             setDiag(L"错误：WriteProcessMemory 失败 0x%08X err=%lu", (unsigned)addr, GetLastError());
         } else {
-            FlushInstructionCache(g_proc, (LPCVOID)addr, n);
+            FlushInstructionCache(h, (LPCVOID)addr, n);
         }
     }
     DWORD dummy = 0;
-    VirtualProtectEx(g_proc, (LPVOID)addr, n, oldProt, &dummy);
+    VirtualProtectEx(h, (LPVOID)addr, n, oldProt, &dummy);
+    CloseHandle(h);
     return ok;
+}
+
+// v1.11 数据-only 原型：写数据页（不调用 VirtualProtectEx，不修改 .text）。
+// 仅用于 runtime.cfg [runtime] data_only=1 的 1.27a 实验；句柄短生命周期。
+static bool writeData(uintptr_t addr, const void* data, size_t n) {
+    if (!g_pid || !addr || !data || !n) return false;
+    HANDLE h = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, g_pid);
+    if (!h) return false;
+    SIZE_T put = 0;
+    bool ok = WriteProcessMemory(h, (LPVOID)addr, data, n, &put) && put == n;
+    if (ok) FlushInstructionCache(h, (LPCVOID)addr, n);
+    CloseHandle(h);
+    return ok;
+}
+
+// 1.27a 数据-only 实验：只把本地玩家 FogEnable(+0x14)/FogMaskEnable(+0x10) 写 0。
+// 地址链：[*Game.dll+0xBE4238]+0x34 = playerData（见 updateMiniMap 0x3BD771）。
+// 不改单位列表/标志；若游戏每帧重置或仍需单位可见掩码，后续再扩展。
+static bool dataOnlySetFog(bool on) {
+    if (!g_proc || g_activeBuild != 52240) { setDiag(L"提示：data_only 原型仅支持 1.27a"); return false; }
+    uint32_t game = 0, player = 0;
+    if (!read32(g_gameDll + 0xBE4238, game) || !game) { setDiag(L"错误：data_only 读取 game 指针失败"); return false; }
+    if (!read32(game + 0x34, player) || !player) { setDiag(L"错误：data_only 读取 playerData 失败"); return false; }
+    if (!g_dataFogSaved) {
+        read32(player + 0x14, g_dataFogOrig);
+        read32(player + 0x10, g_dataMaskOrig);
+        g_dataFogSaved = true;
+        logw(L"data_only saved fog=%08X mask=%08X player=%08X", g_dataFogOrig, g_dataMaskOrig, player);
+    }
+    uint32_t vFog = on ? 0 : g_dataFogOrig;
+    uint32_t vMask = on ? 0 : g_dataMaskOrig;
+    bool ok = writeData(player + 0x14, &vFog, 4) && writeData(player + 0x10, &vMask, 4);
+    if (!ok) { setDiag(L"错误：data_only 写 FogEnable/FogMaskEnable 失败"); return false; }
+    g_fogOn = on; g_unitOn = on;
+    setDiag(on ? L"正常：data_only 原型已写入迷雾标志（未改 .text）" : L"正常：data_only 原型已恢复原始迷雾标志");
+    return true;
 }
 
 // 只读 AOB 扫描：按 1MB 分块并保留 pat.size()-1 字节重叠，读取整个 Game.dll 映像。
@@ -607,9 +660,11 @@ static void detachGame() {
         restoreAllSites(g_fogSites, L"fog");
         restoreAllSites(g_unitSites, L"unit");
         restoreAllSites(g_heroDotSites, L"herodot");
+        if (g_dataOnlyActive && g_dataFogSaved) dataOnlySetFog(false);
         CloseHandle(g_proc);
     }
     g_proc = nullptr; g_pid = 0; g_gameDll = 0; g_gameSize = 0; g_gameHwnd = nullptr;
+    g_dataOnlyActive = false; g_dataFogSaved = false;
     g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
     g_fogOn = false; g_fogSafe = false; g_unitOn = false; g_unitSafe = false;
     g_heroDotOn = false; g_heroDotSafe = false;
@@ -924,6 +979,14 @@ static void configureProfile(DWORD build) {
     g_fogSites.clear(); g_unitSites.clear(); g_heroDotSites.clear();
     g_fogSafe = false; g_unitSafe = false; g_heroDotSafe = false; g_heroDotOn = false;
     g_activeBuild = 0; g_versionOk = false; g_buildOk = false;
+    g_dataOnlyActive = false; g_dataFogSaved = false;
+    if (g_cfg.dataOnly && build == 52240) {
+        // 实验原型：不解析/不写任何 .text 站点，只保留数据地址写入通路。
+        g_activeBuild = 52240; g_versionOk = true; g_buildOk = true;
+        g_dataOnlyActive = true; g_fogSafe = true; g_unitSafe = true; g_heroDotSafe = false;
+        logw(L"profile: DATA-ONLY experiment active build=52240 (no .text patches)");
+        return;
+    }
     if (build == 52240) {
         g_activeBuild = 52240;
         resolve127Sites(g_fogSites, g_unitSites, g_heroDotSites);
@@ -962,6 +1025,7 @@ static void configureProfile(DWORD build) {
 }
 
 static void setHeroDot(bool on);
+static bool isUserAdmin();
 
 // 附着到 war3.exe：
 // 1) 枚举进程名（war3.exe 优先，再尝试常见别名 Warcraft III.exe/Warcraft3.exe），
@@ -973,6 +1037,7 @@ static void setHeroDot(bool on);
 // 若版本或字节校验失败，返回 true 但 g_buildOk=false，由 UI 显示不兼容并禁止写入。
 static bool attachGame() {
     if (g_proc) return true;
+    // 平台/游戏进程常带受保护 DACL：即使管理员也需启用 SeDebugPrivilege 才能打开句柄（v1.10 行为）。
     enableDebugPrivilege();
     std::vector<DWORD> pids = findProcessIds(g_cfg.processName);
     if (pids.empty()) {
@@ -992,7 +1057,7 @@ static bool attachGame() {
     if (pids.empty()) { setDiag(L"诊断：等待 war3.exe 启动（请先进入平台的对局）"); return false; }
 
     for (DWORD pid : pids) {
-        HANDLE h = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
+        HANDLE h = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
         if (!h) {
             DWORD err = GetLastError();
             setDiag(L"错误：OpenProcess(PID %lu) 失败 err=%lu（请以管理员运行；err=5 通常为平台拒绝句柄）", pid, err);
@@ -1016,6 +1081,7 @@ static bool attachGame() {
         g_proc = h; g_pid = pid; g_gameDll = base; g_gameSize = size; g_gameHwnd = game;
         g_detectedBuild = build;
         g_fogOn = false; g_unitOn = false; g_espOn = false;
+        g_dataFogSaved = false;
         configureProfile(build);
         if (!g_buildOk) {
             setDiag(L"错误：检测到 build %lu，但字节不匹配已知 1.24e/1.26a/1.27a/1.27b profile", build);
@@ -1030,8 +1096,10 @@ static bool attachGame() {
         
         g_espOn = espCalibrated();
         g_lastHealthCheck = GetTickCount();
-        if (g_fogSafe && g_unitSafe) setDiag(L"正常：PID %lu，build %lu，站点校验通过，等待开启", pid, g_activeBuild);
-        else if (g_diagText.find(L"错误") == std::wstring::npos) setDiag(L"错误：PID %lu build %lu 的站点校验失败，禁止写入", pid, g_activeBuild);
+        if (g_fogSafe && g_unitSafe) {
+            if (!isUserAdmin()) setDiag(L"提示：非管理员运行；若点击开启显示提示 OpenProcess 写入句柄失败 err=5，请右键“以管理员身份运行”");
+            else setDiag(L"正常：PID %lu，build %lu，站点校验通过，等待开启", pid, g_activeBuild);
+        } else if (g_diagText.find(L"错误") == std::wstring::npos) setDiag(L"错误：PID %lu build %lu 的站点校验失败，禁止写入", pid, g_activeBuild);
         return true;
     }
     return false;
@@ -1073,7 +1141,8 @@ static bool setFeatureState(std::vector<SiteState>& sites, bool wantOn, bool& cu
         if (cur[i] == target) continue;
         std::vector<uint8_t> dummy;
         if (!writeProtected(s.addr, target.data(), target.size(), false, dummy)) {
-            setDiag(L"错误：%s[%u] 写入失败 0x%08X，正在回滚", tag, (unsigned)i, (unsigned)s.addr);
+            // writeProtected 已给出精确原因（OpenProcess/VirtualProtectEx/WPM）；这里只写日志，不覆盖诊断区文本。
+            logw(L"%s[%u]: write failed at 0x%08X - rolling back", tag, (unsigned)i, (unsigned)s.addr);
             for (size_t j : changed) {
                 std::vector<uint8_t> d2;
                 writeProtected(sites[j].addr, sites[j].orig.data(), sites[j].orig.size(), false, d2);
@@ -1093,6 +1162,7 @@ static bool setFeatureState(std::vector<SiteState>& sites, bool wantOn, bool& cu
 // - 1.27a/1.27b：没有独立迷雾站点，此函数作为联合“全图视野”的别名，
 //   操作 g_unitSites 并同步 g_fogOn/g_unitOn（F9 与 F10 等价）。
 static void setFog(bool on) {
+    if (g_dataOnlyActive) { dataOnlySetFog(on); return; }
     if (isCombinedProfile()) {
         // Combined 1.27a/1.27b map-reveal feature: both checkboxes mirror one patch set.
         setFeatureState(g_unitSites, on, g_unitOn, g_unitSafe, L"127-map");
@@ -1104,9 +1174,10 @@ static void setFog(bool on) {
 
 // 全阵营单位可见开关。
 // - 1.24e/1.26a：操作独立的 g_unitSites。
-// - 1.27a/1.27b：联合“全图视野”的主入口（十二站点同开同关），并镜像 g_fogOn。
+// - 1.27a/1.27b：联合主显示增强的主入口（1.27a 5 必选 / 1.27b 4 必选同开同关），并镜像 g_fogOn。
 // 注意：部分单位/隐身站点只在本地渲染/可见性计算生效，不向服务器发送任何数据。
 static void setUnitVisibility(bool on) {
+    if (g_dataOnlyActive) { if (on != g_unitOn) dataOnlySetFog(on); return; }
     if (isCombinedProfile()) {
         setFeatureState(g_unitSites, on, g_unitOn, g_unitSafe, L"127-map");
         g_fogOn = g_unitOn;
@@ -1160,6 +1231,10 @@ static void verifyActivePatches() {
     DWORD now = GetTickCount();
     if (now - g_lastHealthCheck < 500) return;
     g_lastHealthCheck = now;
+    if (g_dataOnlyActive) {
+        if (g_fogOn || g_unitOn) dataOnlySetFog(true);
+        return;
+    }
     if (isCombinedProfile()) {
         verifyFeatureSites(g_unitSites, g_unitOn, g_unitSafe, L"127-map");
         g_fogOn = g_unitOn;
@@ -1221,24 +1296,24 @@ static void updatePanelUi(bool force = false) {
     HWND diagD = GetDlgItem(g_panel, ID_DIAG);
 
     if (mainBtn) {
-        SetWindowTextW(mainBtn, (g_fogOn && g_unitOn) ? L"关闭开图" : L"一键开启开图");
+        SetWindowTextW(mainBtn, (g_fogOn && g_unitOn) ? L"关闭显示" : L"开启显示");
     }
     if (fogChk) {
         SendMessageW(fogChk, BM_SETCHECK, g_fogOn ? BST_CHECKED : BST_UNCHECKED, 0);
-        if (isCombinedProfile()) SetWindowTextW(fogChk, L"全图视野（主视野 + 小地图 + 隐身）");
-        else if (g_activeBuild == 6387) SetWindowTextW(fogChk, L"迷雾移除（主视野 + 小地图）  (Ctrl+Alt+F9)");
-        else SetWindowTextW(fogChk, L"战争迷雾移除  (Ctrl+Alt+F9)");
+        if (isCombinedProfile()) SetWindowTextW(fogChk, L"综合显示增强（视野/小地图）");
+        else if (g_activeBuild == 6387) SetWindowTextW(fogChk, L"视野增强（主视野 + 小地图）  (Ctrl+Alt+F9)");
+        else SetWindowTextW(fogChk, L"视野增强  (Ctrl+Alt+F9)");
     }
     if (unitChk) {
         SendMessageW(unitChk, BM_SETCHECK, g_unitOn ? BST_CHECKED : BST_UNCHECKED, 0);
         if (isCombinedProfile()) {
-            SetWindowTextW(unitChk, (g_activeBuild == 7085) ? L"（1.27.1.7085：与上方全图视野同步）" : L"（1.27.0.52240：与上方全图视野同步）");
+            SetWindowTextW(unitChk, (g_activeBuild == 7085) ? L"（1.27.1.7085：与上方显示增强同步）" : L"（1.27.0.52240：与上方显示增强同步）");
             EnableWindow(unitChk, FALSE);
         } else if (g_activeBuild == 6387) {
-            SetWindowTextW(unitChk, L"单位可见（含隐身/小地图）  Ctrl+Alt+F10");
+            SetWindowTextW(unitChk, L"单位显示增强（含隐身/小地图）  Ctrl+Alt+F10");
             EnableWindow(unitChk, TRUE);
         } else {
-            SetWindowTextW(unitChk, L"全阵营单位可见  (Ctrl+Alt+F10)");
+            SetWindowTextW(unitChk, L"单位显示增强  (Ctrl+Alt+F10)");
             EnableWindow(unitChk, TRUE);
         }
     }
@@ -1260,7 +1335,7 @@ static void updatePanelUi(bool force = false) {
     if (espChk) {
         SendMessageW(espChk, BM_SETCHECK, g_espOn ? BST_CHECKED : BST_UNCHECKED, 0);
         EnableWindow(espChk, cal ? TRUE : FALSE);
-        SetWindowTextW(espChk, cal ? L"ESP 叠加  (Ctrl+Alt+F11)" : L"ESP 叠加（偏移未标定，暂不可用）");
+        SetWindowTextW(espChk, cal ? L"叠加辅助  (Ctrl+Alt+F11)" : L"叠加辅助（偏移未标定，暂不可用）");
     }
     if (hintD) {
         wchar_t k1[32] = L"无", k2[32] = L"Ctrl+Alt+Q";
@@ -1292,9 +1367,9 @@ static void updatePanelUi(bool force = false) {
             const wchar_t* state = (g_fogOn && g_unitOn) ? L"已开启" : ((g_fogOn || g_unitOn) ? L"部分开启" : L"未开启");
             const wchar_t* ver = (g_activeBuild == 52240) ? L"1.27.0.52240" : ((g_activeBuild == 7085) ? L"1.27.1.7085" : ((g_activeBuild == 6387) ? L"1.24.4.6387" : L"1.26.0.6401"));
             if (!g_versionOk)
-                fmtw(text, _countof(text), L"● 已连接 PID %lu · 版本资源异常，字节匹配 %s · 开图：%s", (unsigned long)g_pid, ver, state);
+                fmtw(text, _countof(text), L"● 已连接 PID %lu · 版本资源异常，字节匹配 %s · 显示：%s", (unsigned long)g_pid, ver, state);
             else
-                fmtw(text, _countof(text), L"● 已连接 PID %lu · Game.dll %s · 开图：%s", (unsigned long)g_pid, ver, state);
+                fmtw(text, _countof(text), L"● 已连接 PID %lu · Game.dll %s · 显示：%s", (unsigned long)g_pid, ver, state);
         }
         SetWindowTextW(status, text);
         g_statusSnapshot = text;
@@ -1483,7 +1558,7 @@ static void pollHotkeys() {
     if (unit && !g_keyUnitDown) setUnitVisibility(!g_unitOn);
     if (esp && !g_keyEspDown) {
         if (!espCalibrated()) {
-            logw(L"ESP offsets not calibrated");
+            logw(L"overlay offsets not calibrated");
         } else {
             g_espOn = !g_espOn;
         }
@@ -1498,6 +1573,10 @@ static void pollHotkeys() {
 //   创建兼容 DC/Bitmap，填纯黑（LWA_COLORKEY 透明色），可选状态文字/ESP，BitBlt 到分层窗口。
 // 注意：GDI 位图每帧新建/销毁，逻辑集中在单 UI 线程，无工作线程。
 static void renderOverlay() {
+    if (!g_cfg.drawStatus && !g_espOn) {
+        if (g_overlay && IsWindow(g_overlay) && IsWindowVisible(g_overlay)) ShowWindow(g_overlay, SW_HIDE);
+        return;
+    }
     if (!g_proc || !IsWindow(g_gameHwnd)) return;
     RECT cr{};
     if (!GetClientRect(g_gameHwnd, &cr)) return;
@@ -1528,7 +1607,7 @@ static void renderOverlay() {
     if (g_cfg.drawStatus) {
         wchar_t line[512];
         fmtw(line, _countof(line),
-            L"FOG: %s   UNITS: %s   ESP: %s (visible=%d)   DLL=%08lX   panel hotkey from runtime.cfg",
+            L"VIEW: %s   UNITS: %s   AUX: %s (n=%d)   DLL=%08lX",
             g_fogOn ? L"ON" : L"OFF", g_unitOn ? L"ON" : L"OFF",
             g_espOn ? L"ON" : (g_cfg.espEnabled ? L"CAL" : L"OFF"), g_unitCount, (unsigned long)g_gameDll);
         HFONT font = CreateFontW(-14, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -1570,7 +1649,7 @@ static void dumpUnitDiagIfDue() {
         read32(obj + 0x604, cnt1); read32(obj + 0x608, arr1);
         read32(obj + 0x654, cnt2); read32(obj + 0x658, arr2);
     }
-    fprintf(f, "DisplayHelper v1.10 DIAG unitdump tick=%lu pid=%lu base=%08X ui=%08X obj=%08X\n",
+    fprintf(f, "DC v1.11 DIAG unitdump tick=%lu pid=%lu base=%08X ui=%08X obj=%08X\n",
         (unsigned long)now, (unsigned long)g_pid, (unsigned)g_gameDll, ui, obj);
     fprintf(f, "list1 (+0x600) count=%lu arr=%08X\n", (unsigned long)cnt1, arr1);
     fprintf(f, "list2 (+0x650) count=%lu arr=%08X\n", (unsigned long)cnt2, arr2);
@@ -1650,7 +1729,7 @@ static void copyDiagnostics(HWND owner) {
     if (g_cfg.panelHotkeyVk) hotkeyName(g_cfg.panelHotkeyVk, k1, _countof(k1));
     wchar_t buf[1200];
     fmtw(buf, _countof(buf),
-        L"DisplayHelper v1.10 诊断信息\r\n"
+        L"Display Control v1.11 diag\r\n"
         L"状态: %s\r\n"
         L"诊断: %s\r\n"
         L"PID: %lu  Game.dll base: 0x%08lX  size: 0x%X\r\n"
@@ -1705,14 +1784,14 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         g_titleFont = CreateFontW(-24, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
 
-        makePanelChild(hwnd, L"STATIC", L"DOTA1 开图控制台", SS_LEFT, 24, 16, 384, 34, 0, g_titleFont);
+        makePanelChild(hwnd, L"STATIC", L"Display Control", SS_LEFT, 24, 16, 384, 34, 0, g_titleFont);
         makePanelChild(hwnd, L"STATIC", L"KK / 11 / 16 · War3 1.24e / 1.26a / 1.27a / 1.27b", SS_LEFT, 24, 52, 384, 22, 0, g_uiFont);
         makePanelChild(hwnd, L"STATIC", L"● 正在初始化...", SS_LEFT | SS_NOPREFIX, 24, 80, 384, 22, ID_STATUS, g_boldFont);
-        makePanelChild(hwnd, L"BUTTON", L"一键开启开图", BS_PUSHBUTTON | BS_TEXT, 24, 112, 384, 56, ID_MAIN, g_titleFont);
+        makePanelChild(hwnd, L"BUTTON", L"开启显示", BS_PUSHBUTTON | BS_TEXT, 24, 112, 384, 56, ID_MAIN, g_titleFont);
         makePanelChild(hwnd, L"STATIC", L"单项控制", SS_LEFT, 24, 182, 384, 22, 0, g_boldFont);
-        makePanelChild(hwnd, L"BUTTON", L"战争迷雾移除  (Ctrl+Alt+F9)", BS_AUTOCHECKBOX | BS_TEXT, 24, 208, 384, 24, ID_CHK_FOG, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"全阵营单位可见  (Ctrl+Alt+F10)", BS_AUTOCHECKBOX | BS_TEXT, 24, 238, 384, 24, ID_CHK_UNIT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"ESP 叠加", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_ESP, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"视野增强  (Ctrl+Alt+F9)", BS_AUTOCHECKBOX | BS_TEXT, 24, 208, 384, 24, ID_CHK_FOG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"单位显示增强  (Ctrl+Alt+F10)", BS_AUTOCHECKBOX | BS_TEXT, 24, 238, 384, 24, ID_CHK_UNIT, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"叠加辅助", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_ESP, g_uiFont);
         makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 306, 384, 44, ID_HINT, g_uiFont);
         makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 368, 186, 38, ID_REATTACH, g_uiFont);
         makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 368, 186, 38, ID_QUIT, g_uiFont);
@@ -1742,7 +1821,7 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         auto tryAttach = [&]() -> bool {
             if (!g_proc) attachGame();
             if (!g_proc) {
-                MessageBoxW(hwnd, L"未检测到 war3.exe。\n请先进入 KK 的 DOTA1 6.83d 对局，再点击“重新连接 / 重新应用”。", L"未连接", MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(hwnd, L"未连接 war3.exe。\n请先进入 KK 的 DOTA1 6.83d 对局；若已进入仍失败，请看诊断区错误（OpenProcess err=5 需以管理员运行/平台拒绝句柄）。", L"未连接", MB_OK | MB_ICONINFORMATION);
                 return false;
             }
             if (!g_buildOk) {
@@ -1819,16 +1898,18 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 // 用 CheckTokenMembership(Administrators) 判断当前进程是否已提权（不依赖 shell32 的
 // IsUserAnAdmin 旧 API）。wWinMain 非管理员时通过 ShellExecuteW("runas") 重启自身。
 static bool isUserAdmin() {
-    BOOL isAdmin = FALSE;
-    SID_IDENTIFIER_AUTHORITY ntAuth = SECURITY_NT_AUTHORITY;
-    PSID adminGroup = nullptr;
-    if (AllocateAndInitializeSid(&ntAuth, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-            0, 0, 0, 0, 0, 0, &adminGroup)) {
-        CheckTokenMembership(nullptr, adminGroup, &isAdmin);
-        FreeSid(adminGroup);
-    }
-    return isAdmin != FALSE;
+    // 用 TokenElevation 判断“当前进程是否已提升”；不要用 CheckTokenMembership 查 Administrators 组：
+    // 标准管理员在 UAC 过滤令牌下组的 enabled 状态容易导致误判，令 auto_elevate 不触发。
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    TOKEN_ELEVATION te{};
+    DWORD sz = 0;
+    bool elevated = false;
+    if (GetTokenInformation(tok, TokenElevation, &te, sizeof(te), &sz)) elevated = (te.TokenIsElevated != 0);
+    CloseHandle(tok);
+    return elevated;
 }
+
 
 // ----------------------------------------------------------------------------- entry
 // 入口初始化顺序（维护时不要随意改顺序）：
@@ -1850,29 +1931,32 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
 
     wchar_t exePath[MAX_PATH] = {0};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    wchar_t noElev[4] = {0};
-    if (GetEnvironmentVariableW(L"KKR_NO_ELEVATE", noElev, 4) == 0 && !isUserAdmin()) {
-        HINSTANCE h = ShellExecuteW(nullptr, L"runas", exePath, nullptr, nullptr, SW_SHOWNORMAL);
-        if ((INT_PTR)h > 32) return 0;
-    }
-    g_singleMutex = CreateMutexW(nullptr, TRUE, L"Local\\DisplayHelperRuntime_7f3a9c1e");
-    if (g_singleMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        MessageBoxW(nullptr, L"DisplayHelper 已在运行。\n请切换到已有窗口，或按面板热键（默认 Insert / 备用 Ctrl+Alt+Q）恢复隐藏的控制台。", L"DisplayHelper", MB_OK | MB_ICONINFORMATION);
-        CloseHandle(g_singleMutex);
-        g_singleMutex = nullptr;
-        return 0;
-    }
+    // v1.11：先算目录并加载 runtime.cfg，再按 auto_elevate 决定是否自动请求 UAC。
+    // auto_elevate=1（默认）保持 v1.10 的“双击即自动提权”体验；0 则手动右键管理员运行。
     std::wstring dir = exePath;
     size_t slash = dir.find_last_of(L"\\/");
     g_exeDir = (slash == std::wstring::npos) ? L"." : dir.substr(0, slash);
     g_iniPath = g_exeDir + L"\\runtime.cfg";
     g_logPath = g_exeDir + L"\\runtime.log";
-
     loadConfig();
+    wchar_t noElev[4] = {0};
+    if (g_cfg.autoElevate && GetEnvironmentVariableW(L"KKR_NO_ELEVATE", noElev, 4) == 0 && !isUserAdmin()) {
+        HINSTANCE h = ShellExecuteW(nullptr, L"runas", exePath, nullptr, nullptr, SW_SHOWNORMAL);
+        if ((INT_PTR)h > 32) return 0; // 管理员子进程已启动，原进程退出
+        // 用户取消 UAC：继续以当前权限运行，后续写句柄失败时诊断区会提示 err=5
+    }
+    g_singleMutex = CreateMutexW(nullptr, TRUE, L"Local\\DispCtl_5a1f");
+    if (g_singleMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        MessageBoxW(nullptr, L"Display Control 已在运行。\n请切换到已有窗口，或按面板热键（默认 Insert / 备用 Ctrl+Alt+Q）恢复隐藏的控制台。", L"Display Control", MB_OK | MB_ICONINFORMATION);
+        CloseHandle(g_singleMutex);
+        g_singleMutex = nullptr;
+        return 0;
+    }
+    // loadConfig 已执行（在 auto_elevate 判断之前，便于读取该配置）
     wchar_t dbg[8] = {0};
     if (GetEnvironmentVariableW(L"KKR_DEBUG", dbg, 8) > 0 && dbg[0] == L'1') {
         g_log = _wfopen(g_logPath.c_str(), L"w, ccs=UTF-8");
-        logw(L"display helper starting; ini=%s", g_iniPath.c_str());
+        logw(L"dc starting; ini=%s", g_iniPath.c_str());
     }
     LARGE_INTEGER qpc{}; QueryPerformanceCounter(&qpc);
     wchar_t cls[64];
@@ -1894,16 +1978,26 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
     owc.hbrBackground = nullptr;
     RegisterClassExW(&owc);
 
-    g_overlay = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        g_overlayClass.c_str(), L"", WS_POPUP,
-        0, 0, 800, 600, nullptr, nullptr, hi, nullptr);
-    if (!g_overlay) { logw(L"CreateWindowEx(overlay) failed err=%lu", GetLastError()); }
-    SetLayeredWindowAttributes(g_overlay, RGB(0, 0, 0), 0, LWA_COLORKEY);
+    // v1.11 检测面优化：只有 drawStatus 或 ESP 启用时才创建可见分层 overlay；
+    // 默认纯显示增强模式使用 message-only 隐藏窗口承载 TIMER，不产生可见顶置窗口。
+    const bool needOverlayWindow = g_cfg.drawStatus || g_cfg.espEnabled;
+    if (needOverlayWindow) {
+        g_overlay = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            g_overlayClass.c_str(), L"", WS_POPUP,
+            0, 0, 800, 600, nullptr, nullptr, hi, nullptr);
+        if (!g_overlay) { logw(L"CreateWindowEx(overlay) failed err=%lu", GetLastError()); }
+        if (g_overlay) {
+            SetLayeredWindowAttributes(g_overlay, RGB(0, 0, 0), 0, LWA_COLORKEY);
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
-    SetWindowDisplayAffinity(g_overlay, WDA_EXCLUDEFROMCAPTURE);
+            SetWindowDisplayAffinity(g_overlay, WDA_EXCLUDEFROMCAPTURE);
+        }
+    } else {
+        g_overlay = CreateWindowExW(0, g_overlayClass.c_str(), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hi, nullptr);
+        if (!g_overlay) { logw(L"CreateWindowEx(msg) failed err=%lu", GetLastError()); }
+    }
 
     WNDCLASSEXW pwc{ sizeof(pwc) };
     pwc.lpfnWndProc = PanelWndProc;
@@ -1916,7 +2010,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
     const DWORD panelExStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
     RECT panelRect{ 0, 0, 432, 522 };
     AdjustWindowRectEx(&panelRect, panelStyle, FALSE, panelExStyle);
-    g_panel = CreateWindowExW(panelExStyle, g_panelClass.c_str(), L"DOTA1 开图控制台",
+    g_panel = CreateWindowExW(panelExStyle, g_panelClass.c_str(), L"Display Control",
         panelStyle, 100, 80, panelRect.right - panelRect.left, panelRect.bottom - panelRect.top, nullptr, nullptr, hi, nullptr);
     if (!g_panel) logw(L"CreateWindowEx(panel) failed err=%lu", GetLastError());
     if (g_panel) {
