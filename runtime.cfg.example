@@ -34,8 +34,6 @@ matrix_offset=0x850
 matrix_transpose=1
 
 [runtime]
-; Optional: hero dots larger than ordinary units (1.27a/1.27b only; 0=default off)
-hero_dot=0
 ; Panel show/hide virtual-key code (default 0x2D = Insert; 0 disables primary).
 panel_hotkey_vk=0x2D
 ; Also accept Ctrl+Alt+Q as a secondary global panel toggle (1=on).
