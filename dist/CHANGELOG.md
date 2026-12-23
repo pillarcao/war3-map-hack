@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.11 — 2026-12-23（检测面优化 + 可配置自动提权）
+- 固定最小代码补丁集：1.27a 5 个（`0x1BFEE5/0x370AD3/0x3BD7E5/0x3BF110/0x3BA9A2`）、1.27b 4 个；移除 6 个历史过滤绕过站点。移除 `0x3BDB07`（对象 +0x20 非零跳过）修复死亡单位仍被绘制成圆点/残影的问题；可选大圆点仍 2 处、默认关闭。
+- 默认隐藏 overlay（message-only 窗口使用 style 0）：无 drawStatus/ESP 时 renderOverlay 立即返回并隐藏；wWinMain 仅在 drawStatus||espEnabled 时创建可见分层窗口，否则用 HWND_MESSAGE 消息窗承载 TIMER。
+- 句柄收敛：长期 g_proc 改为 PROCESS_VM_READ|PROCESS_QUERY_INFORMATION；writeProtected 内部临时 OpenProcess(VM_WRITE|VM_OPERATION|VM_READ|QUERY)，写完即 CloseHandle；保留 attachGame 的 enableDebugPrivilege 调用（平台受保护 DACL 需要；仅调整自身令牌）。自动提权改为配置：`[runtime] auto_elevate=1` 默认保持 v1.10 的自动 UAC 行为（`KKR_NO_ELEVATE=1` 可跳过）；`auto_elevate=0` 时由用户手动右键管理员运行，写句柄失败会给出详细 err=5 诊断。
+- 修复 `isUserAdmin()`：改用 `GetTokenInformation(TokenElevation)` 判断当前进程是否已提升，避免 UAC 过滤令牌下标准管理员被误判为已提权、导致 auto_elevate 不触发而 OpenProcess err=5。
+- 修复 `isUserAdmin()` 改用 `TokenElevation`，并把自动提权改为 `auto_elevate=1` 默认开启；修复恢复 SeDebugPrivilege：v1.11 曾移除该调用，导致即使管理员也可能因平台 DACL 保护在 OpenProcess 报 err=5、界面误报“未检测到 war3.exe”；现保留 attachGame 启用自身 SeDebugPrivilege，并把未连接提示改为提示查看诊断 err=5。
+- 中性字符串/命名：窗口标题 Display Control，按钮/复选框/状态文案去掉“开图/全图/迷雾/ESP”等明显词，互斥量改为 Local\DispCtl_5a1f，诊断标题/日志字符串更新为 v1.11。
+- 新增实验配置 `[runtime] data_only=1`（仅 1.27a）：不解析/不写 .text 站点，只写 playerData+0x14 FogEnable / +0x10 FogMaskEnable 为 0，关闭/退出恢复；默认 0，未实机验证。
+- 本版是基于 v1.10 的检测面优化测试版，尚未实机验证；1.27b 仍未同步残影修复。
+
 ## v1.10 — 2026-12-18
 - 修复 KK/1.27a 小地图只显示普通单位颜色点、敌方英雄不出现（连圆点也没有）的问题。
 - 1.27a `updateMiniMap`（0x3BD740）在插入 Hero marker 前有四处短路过滤；新增四个补丁站点并加入联合“全图视野”：

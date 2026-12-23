@@ -61,10 +61,10 @@ for name in ('DisplayHelper.exe', 'DisplayHelper_x64.exe'):
     print(f'[*] {name}: {p.stat().st_size} bytes  sha256={h}')
 files = ['DisplayHelper.exe', 'DisplayHelper_x64.exe', '使用说明.txt', 'README.md', 'CHANGELOG.md',
          'DisplayHelper.exe.sha256.txt', 'DisplayHelper_x64.exe.sha256.txt']
-zpath = dist / 'DisplayHelper-1.10.zip'
+zpath = dist / 'DisplayHelper-1.11.zip'
 with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
     for f in files:
         z.write(dist / f, arcname=f)
 print(f'[*] Packaged {zpath} ({zpath.stat().st_size} bytes)')
 PY
-echo "[OK] Build complete. Output: dist/DisplayHelper.exe, dist/DisplayHelper_x64.exe, dist/DisplayHelper-1.10.zip"
+echo "[OK] Build complete. Output: dist/DisplayHelper.exe, dist/DisplayHelper_x64.exe, dist/DisplayHelper-1.11.zip"

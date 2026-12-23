@@ -34,6 +34,10 @@ matrix_offset=0x850
 matrix_transpose=1
 
 [runtime]
+; 1=default auto UAC elevation like v1.10 (double-click works); 0=no auto UAC, run as admin manually
+auto_elevate=1
+; Experimental 1.27a data-only fog prototype (0=off default; writes player fog flags instead of .text)
+data_only=0
 ; Optional: hero dots larger than ordinary units (1.27a/1.27b only; 0=default off)
 hero_dot=0
 ; Panel show/hide virtual-key code (default 0x2D = Insert; 0 disables primary).
