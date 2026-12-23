@@ -2,26 +2,26 @@ Display Control v1.11-detection（基于 v1.10-deadfix 的防检测分支）
 x86: DisplayHelper.exe (318,976 bytes)   x64: DisplayHelper_x64.exe (284,160 bytes)
 
 ■ 版本定位
-- 本分支不影响 v1.10 main；包含 v1.10-deadfix 的原生英雄小地图图标 + 0x3BAAD0 整幅背景恢复修复。
+- 本分支独立于 v1.10 main；保留 v1.10-deadfix 的原生英雄小地图图标 + 0x3BAAD0 整幅背景恢复修复。
 - 1.27a 主特性 6 个必选站点：0x1BFEE5 / 0x370AD3 / 0x3BD7E5 / 0x3BA9A2 / 0x3BAAD0 / 0x3BF12B。
 - 1.27b 主特性 5 个必选：0x1DDAF5 / 0x38E263 / 0x3DAEF5 / 0x3D81E0 / 0x3DC83B。
+- 英雄只显示原生小地图图标，不再提供普通圆点/英雄大圆点。
 
-■ v1.11 检测面优化
-- 长期游戏句柄仅 PROCESS_VM_READ|PROCESS_QUERY_INFORMATION；写代码页时临时 OpenProcess(VM_READ|VM_WRITE|VM_OPERATION|QUERY)，写完立即关闭。
-- auto_elevate=1（默认，自动 UAC 同 v1.10）；可设 0 手动管理员；isUserAdmin() 用 TokenElevation 判定；attachGame 保留启用自身 SeDebugPrivilege。
-- 默认不创建可见 overlay：HWND_MESSAGE 消息窗承载 TIMER；仅 draw_status=1 或 [esp] enabled=1 才创建顶置分层窗口。
-- 中性界面：Display Control / 开启显示 / 关闭显示 / 视野增强 / 单位显示增强 / 叠加辅助；互斥量 Local\DispCtl_5a1f。
-- 实验 data_only=1（仅 1.27a）：只写 FogEnable/FogMaskEnable，不写 .text；默认 0，未实机验证。
+■ 已完成防检测 1-5
+1. 数据-only 实验：runtime.cfg [runtime] data_only=1（仅 1.27a，仅写 FogEnable/FogMaskEnable，不写 .text；默认 0，未实机验证）。
+2. 固定最小补丁集：1.27a 6 个 / 1.27b 5 个站点；移除全部 legacy 过滤绕过、圆点/大圆点与代码洞。
+3. 默认不创建可见 overlay：仅 draw_status=1 或 [esp] enabled=1 才创建；默认 HWND_MESSAGE 消息窗承载 TIMER。
+4. 长期游戏句柄只读 PROCESS_VM_READ|QUERY_INFORMATION；写代码页时临时 OpenProcess(VM_READ|VM_WRITE|VM_OPERATION|QUERY)，写完立即 CloseHandle。
+   auto_elevate=1 默认同 v1.10 自动 UAC；设 0 手动右键管理员；KKR_NO_ELEVATE=1 可临时跳过；attachGame 保留自身 SeDebugPrivilege 以兼容平台受保护 DACL。
+5. 中性 UI/命名：Display Control / 开启显示 / 关闭显示 / 视野增强 / 单位显示增强 / 叠加辅助；互斥量 Local\DispCtl_5a1f；诊断去除明显词。
 
-■ 界面（3 个复选框）
-- 视野增强 (Ctrl+Alt+F9)
-- 单位显示增强 (Ctrl+Alt+F10)
-- 叠加辅助（ESP 未标定默认禁用）
-不再有英雄圆点/英雄大圆点选项；英雄使用原生图标。
+■ 第 6 项（未来升级方向，未实现）
+- 进程内 DLL / manual map / shellcode，或内核驱动级句柄隐藏；仅在平台确认有内核级反作弊、前 5 项仍被检测时再评估。
+- 详见 README.md 第 7 节与 DETECTION.md。
 
 ■ 使用
 1. 进入 KK / 11 / 16 的 DOTA1 对局，建议窗口化/无边框。
-2. 运行 DisplayHelper.exe；默认自动 UAC（如关闭 auto_elevate 则右键以管理员身份运行）。
+2. 运行 DisplayHelper.exe；默认 auto_elevate=1 会自动请求 UAC；关闭自动提权时请右键以管理员身份运行。
 3. 点“开启显示”写入当前 profile 站点；再点“关闭显示”恢复原字节。
 4. 退出点“退出并恢复补丁”；右上角 X 仅隐藏到后台。
 5. 诊断区显示状态；可“复制诊断信息”反馈。
@@ -29,9 +29,8 @@ x86: DisplayHelper.exe (318,976 bytes)   x64: DisplayHelper_x64.exe (284,160 byt
 ■ 配置 runtime.cfg（可选）
 - [runtime] auto_elevate=1 默认自动提权；0=手动管理员。
 - [runtime] data_only=0 默认关；1=1.27a 数据-only 实验。
-- panel_hotkey_vk=0x2D (Insert)，panel_alt_hotkey=1 (Ctrl+Alt+Q)。
-- draw_status=0 默认不创建可见 overlay。
+- panel_hotkey_vk=0x2D (Insert)，panel_alt_hotkey=1 (Ctrl+Alt+Q)，draw_status=0，overlay_only_foreground=1。
 
 ■ 验证状态
-- v1.10 原生图标/小地图残影修复经用户实测反馈；v1.11 检测面优化与 data_only 尚未在 Windows VM 重新验证。
+- v1.10 原生图标/小地图残影修复经用户实测反馈；v1.11 防检测改动与 data_only 尚未在 Windows VM 重新验证。
 - 1.24e/1.27b/1.26a、x64 版未单独实机验证。

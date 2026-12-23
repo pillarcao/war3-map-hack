@@ -59,7 +59,7 @@ for name in ('DisplayHelper.exe', 'DisplayHelper_x64.exe'):
     h = hashlib.sha256(p.read_bytes()).hexdigest()
     (dist / (name + '.sha256.txt')).write_text(f'{h}  {name}\n', encoding='utf-8')
     print(f'[*] {name}: {p.stat().st_size} bytes  sha256={h}')
-files = ['DisplayHelper.exe', 'DisplayHelper_x64.exe', '使用说明.txt', 'README.md', 'CHANGELOG.md',
+files = ['DisplayHelper.exe', 'DisplayHelper_x64.exe', '使用说明.txt', 'README.md', 'DETECTION.md', 'CHANGELOG.md',
          'DisplayHelper.exe.sha256.txt', 'DisplayHelper_x64.exe.sha256.txt']
 zpath = dist / 'DisplayHelper-1.11.zip'
 with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
