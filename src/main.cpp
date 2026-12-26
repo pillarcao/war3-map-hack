@@ -767,6 +767,9 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
         // 绕过 updateMiniMap 前置过滤；并将 0x3BF110（英雄图标判定）改为恒返回 0，
         // 让英雄直接走普通圆点路径（与已验证可在视野外显示的其他单位同路径）。
         // 0x3BF110: 85 C9 74 .. (test ecx,ecx; je) -> 33 C0 C3 (xor eax,eax; ret)。
+        // 视野外单位/英雄的 +0x20 bit1 可见性跳过：缺少该站点会导致雾外英雄在进入原生图标分支前被过滤。
+        // 只恢复这一项；0x3BDB07（对象 +0x20 非零跳过）保持原逻辑以跳过死亡/已移除对象。
+        { 0x3BDB11, je6_d, nop6, 6, L"127-hero-outvision-flag" },
         // v1.10 trail fix: always take full 256x256 background restore path before updateMiniMap
         // (prevents unit dots in fog from persisting after move/death).
         { 0x3BA9A2, fullclear_o, fullclear_p, 6, L"127-minimap-fullclear" },
@@ -846,6 +849,7 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
         { 0x38E263, o_inv, p_inv, 1, L"127b-invisible" },
         { 0x3DAEF5, o_mini, p_mini, 2, L"127b-minimap" },
         // v1.10 补全小地图敌方英雄（1.27b），v1.10-deadfix：移除对应的 0x3DB217；并将 0x3DC820 改为恒返回 0。
+        { 0x3DB221, je6_d, nop6, 6, L"127b-hero-outvision-flag" },
         { 0x3D81E0, fullspan_o, fullspan_p, 2, L"127b-minimap-fullspan" },
     };
     for (const Def& d : defs) {
