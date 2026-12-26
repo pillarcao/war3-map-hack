@@ -848,6 +848,7 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
     // 将 0x3BDBB1 的 call(0x66EA60) 重定向到 0x4CEEB2 的 34 字节代码洞 stub：
     // rawcode 高字节 A-Z 的英雄返回 1（大圆点分支），其余跳回原函数（小圆点）。
     const Def heroDefs[] = {
+        { 0x3BF110, herodot_o, herodot_p, 3, L"127-herobig-predicate" },
         { 0x3BDBB1, herobig_call_o, herobig_call_p, 5, L"127-herobig-call" },
         { 0x4CEEB2, herobig_stub_o, herobig_stub_p, 34, L"127-herobig-stub" },
     };
@@ -919,6 +920,7 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
         else setDiag(L"错误：1.27b 原生英雄图标站点字节不符 RVA=0x3DC83B");
     }
     const Def heroDefs[] = {
+        { 0x3DC820, herodot_o, herodot_p, 3, L"127b-herobig-predicate" },
         { 0x3DB2C1, herobig_call_o, herobig_call_p, 5, L"127b-herobig-call" },
         { 0x808F32, herobig_stub_o, herobig_stub_p, 34, L"127b-herobig-stub" },
     };
@@ -1329,10 +1331,9 @@ static void updatePanelUi(bool force = false) {
     }
     if (heroChk) {
         SendMessageW(heroChk, BM_SETCHECK, g_heroDotOn ? BST_CHECKED : BST_UNCHECKED, 0);
-        bool heroAvailable = isCombinedProfile() && !g_cfg.nativeHeroIcon && !g_heroDotSites.empty() && g_heroDotSafe;
+        bool heroAvailable = isCombinedProfile() && !g_heroDotSites.empty() && g_heroDotSafe;
         EnableWindow(heroChk, heroAvailable ? TRUE : FALSE);
-        if (g_cfg.nativeHeroIcon) SetWindowTextW(heroChk, L"英雄大圆点（圆点模式可选；当前原生图标）");
-        else if (heroAvailable) SetWindowTextW(heroChk, L"英雄大圆点（可选，独立开关，比普通单位大）");
+        if (heroAvailable) SetWindowTextW(heroChk, L"英雄大圆点（可选，独立开关，比普通单位大）");
         else if (isCombinedProfile()) SetWindowTextW(heroChk, L"英雄大圆点（可选，站点校验失败）");
         else SetWindowTextW(heroChk, L"英雄大圆点（仅 1.27a/1.27b 可选）");
     }
@@ -1795,12 +1796,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         makePanelChild(hwnd, L"STATIC", L"单项控制", SS_LEFT, 24, 182, 384, 22, 0, g_boldFont);
         makePanelChild(hwnd, L"BUTTON", L"视野增强  (Ctrl+Alt+F9)", BS_AUTOCHECKBOX | BS_TEXT, 24, 208, 384, 24, ID_CHK_FOG, g_uiFont);
         makePanelChild(hwnd, L"BUTTON", L"单位显示增强  (Ctrl+Alt+F10)", BS_AUTOCHECKBOX | BS_TEXT, 24, 238, 384, 24, ID_CHK_UNIT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"叠加辅助", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_ESP, g_uiFont);
-        makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 306, 384, 44, ID_HINT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 368, 186, 38, ID_REATTACH, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 368, 186, 38, ID_QUIT, g_uiFont);
-        makePanelChild(hwnd, L"STATIC", L"诊断：等待 war3.exe 启动", SS_LEFT | SS_NOPREFIX, 24, 424, 384, 46, ID_DIAG, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"复制诊断信息", BS_PUSHBUTTON | BS_TEXT, 24, 474, 384, 34, ID_COPY_DIAG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"英雄大圆点（可选，仅 1.27a/1.27b）", BS_AUTOCHECKBOX | BS_TEXT, 24, 298, 384, 24, ID_CHK_HERODOT, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"叠加辅助", BS_AUTOCHECKBOX | BS_TEXT, 24, 328, 384, 24, ID_CHK_ESP, g_uiFont);
+        makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 366, 384, 44, ID_HINT, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 428, 186, 38, ID_REATTACH, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 428, 186, 38, ID_QUIT, g_uiFont);
+        makePanelChild(hwnd, L"STATIC", L"诊断：等待 war3.exe 启动", SS_LEFT | SS_NOPREFIX, 24, 484, 384, 46, ID_DIAG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"复制诊断信息", BS_PUSHBUTTON | BS_TEXT, 24, 534, 384, 34, ID_COPY_DIAG, g_uiFont);
         return 0;
     }
     case WM_CTLCOLORSTATIC: {
@@ -1838,12 +1840,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case ID_MAIN:
             if (!tryAttach()) { updatePanelUi(true); return 0; }
             if (g_fogOn && g_unitOn) {
+                if (g_heroDotOn) setHeroDot(false);
                 setFog(false);
                 setUnitVisibility(false);
             } else {
                 setFog(true);
                 setUnitVisibility(true);
-                
+                if (g_cfg.heroDotDefault && isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;
@@ -1858,6 +1861,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             bool want = SendMessageW(GetDlgItem(hwnd, ID_CHK_UNIT), BM_GETCHECK, 0, 0) == BST_CHECKED;
             if (want && !tryAttach()) { updatePanelUi(true); return 0; }
             setUnitVisibility(want);
+            updatePanelUi(true);
+            return 0;
+        }
+        case ID_CHK_HERODOT: {
+            bool want = SendMessageW(GetDlgItem(hwnd, ID_CHK_HERODOT), BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (want && !tryAttach()) { updatePanelUi(true); return 0; }
+            setHeroDot(want);
             updatePanelUi(true);
             return 0;
         }
@@ -2012,7 +2022,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
     RegisterClassExW(&pwc);
     const DWORD panelStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const DWORD panelExStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-    RECT panelRect{ 0, 0, 432, 522 };
+    RECT panelRect{ 0, 0, 432, 582 };
     AdjustWindowRectEx(&panelRect, panelStyle, FALSE, panelExStyle);
     g_panel = CreateWindowExW(panelExStyle, g_panelClass.c_str(), L"Display Control",
         panelStyle, 100, 80, panelRect.right - panelRect.left, panelRect.bottom - panelRect.top, nullptr, nullptr, hi, nullptr);

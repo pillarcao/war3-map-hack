@@ -1,11 +1,11 @@
 Display Control v1.11-detection（基于 v1.10-deadfix 的防检测分支）
-x86: DisplayHelper.exe (318,976 bytes)   x64: DisplayHelper_x64.exe (284,672 bytes)
+x86: DisplayHelper.exe (318,464 bytes)   x64: DisplayHelper_x64.exe (285,696 bytes)
 
 ■ 版本定位
 - 本分支独立于 v1.10 main；保留 v1.10-deadfix 的原生英雄小地图图标 + 0x3BAAD0 整幅背景恢复修复。
 - 1.27a 主特性 7 个必选站点：0x1BFEE5 / 0x370AD3 / 0x3BD7E5 / 0x3BDB11 / 0x3BA9A2 / 0x3BAAD0 / 0x3BF12B。
 - 1.27b 主特性 6 个必选：0x1DDAF5 / 0x38E263 / 0x3DAEF5 / 0x3DB221 / 0x3D81E0 / 0x3DC83B。
-- 英雄只显示原生小地图图标，不再提供普通圆点/英雄大圆点。
+- 基础模式使用原生小地图图标；界面新增 `英雄大圆点（可选，仅 1.27a/1.27b）` 复选框，勾选时启用 0x3BF110/0x3BDBB1/0x4CEEB2 或 1.27b 对应站点。
 
 ■ 已完成防检测 1-5
 1. 数据-only 实验：runtime.cfg [runtime] data_only=1（仅 1.27a，仅写 FogEnable/FogMaskEnable，不写 .text；默认 0，未实机验证）。
