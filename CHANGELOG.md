@@ -1,3 +1,8 @@
+## v1.10-deadfix — 2026-12-27（用户实测通过登记）
+
+- 用户实测确认：英雄大圆点、死亡后不残留、模式切换、重新连接/重新应用均正常；main 当前版本作为已验证版本保留。
+- 构建：DisplayHelper.exe SHA-256 `c4c1d7934787aa1a5f3025efa9003ba350561cb6e85e35181905376b4139a3b2`；DisplayHelper_x64.exe SHA-256 `f33462685df4d926af909f4e95d76aa899b88bd9077f3f215711cb86cd9ae851`。
+
 ## v1.10-deadfix — 2026-12-27（Review 修复：模式切换与重连）
 
 - `ID_CHK_NATIVEICON`：切换前先关闭并恢复当前 `g_heroDotSites`（0x3BDBB1/0x4CEEB2），避免与 native/圆点模式共用代码洞冲突；切回大圆点模式时按原开关恢复。
