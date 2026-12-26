@@ -1789,7 +1789,7 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             } else {
                 setFog(true);
                 setUnitVisibility(true);
-                if (isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
+                if (!g_cfg.nativeHeroIcon && isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;
@@ -1813,10 +1813,16 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (want == g_cfg.nativeHeroIcon) { updatePanelUi(true); return 0; }
             if (!tryAttach()) { updatePanelUi(true); return 0; }
             bool wasOn = g_fogOn || g_unitOn;
+            bool hadHeroDot = g_heroDotOn;
             if (g_fogOn || g_unitOn) { setFog(false); setUnitVisibility(false); }
+            if (g_heroDotOn) setHeroDot(false);
             g_cfg.nativeHeroIcon = want;
             configureProfile(g_activeBuild);
-            if (wasOn && g_buildOk) { setFog(true); setUnitVisibility(true); }
+            if (wasOn && g_buildOk) {
+                setFog(true);
+                setUnitVisibility(true);
+                if (!want && g_heroDotSafe && (hadHeroDot || g_cfg.heroDotDefault)) setHeroDot(true);
+            }
             updatePanelUi(true);
             return 0;
         }
@@ -1832,11 +1838,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
         case ID_REATTACH: {
+            bool keepHeroDot = g_heroDotOn || (g_cfg.heroDotDefault && !g_cfg.nativeHeroIcon);
             detachGame();
             attachGame();
             if (g_proc && g_buildOk) {
                 setFog(true);
                 setUnitVisibility(true);
+                if (keepHeroDot && !g_cfg.nativeHeroIcon && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;

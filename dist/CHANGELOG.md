@@ -1,3 +1,10 @@
+## v1.10-deadfix — 2026-12-27（Review 修复：模式切换与重连）
+
+- `ID_CHK_NATIVEICON`：切换前先关闭并恢复当前 `g_heroDotSites`（0x3BDBB1/0x4CEEB2），避免与 native/圆点模式共用代码洞冲突；切回大圆点模式时按原开关恢复。
+- `ID_MAIN`：仅在 `!nativeHeroIcon` 且大圆点站点安全时自动启用大圆点。
+- `ID_REATTACH`：重连前后保留大圆点选择并重新应用，修复重连后大圆点丢失。
+- 清理 main `dist/` 中的实验/诊断构建产物（DisplayHelper_diag/native/ring.exe、main_ring*.lib）。
+
 ## v1.10-deadfix — 2026-12-27（英雄大圆点死亡残留修复）
 
 - 去掉 `0x3BDB11` / `0x3DB221` 的 NOP 绕过，恢复原始 `unit+0x20 bit1` 跳过逻辑；6.83 dump 中死亡英雄 H006 该位为 0、活英雄为 1，原始逻辑会跳过死亡对象。
