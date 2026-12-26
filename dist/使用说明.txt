@@ -1,5 +1,5 @@
 Display Control v1.11-detection（基于 v1.10-deadfix 的防检测分支）
-x86: DisplayHelper.exe (318,464 bytes)   x64: DisplayHelper_x64.exe (285,696 bytes)
+x86: DisplayHelper.exe (317,952 bytes)   x64: DisplayHelper_x64.exe (285,696 bytes)
 
 ■ 版本定位
 - 本分支独立于 v1.10 main；保留 v1.10-deadfix 的原生英雄小地图图标 + 0x3BAAD0 整幅背景恢复修复。
