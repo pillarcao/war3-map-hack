@@ -1,15 +1,15 @@
 Display Control v1.11-detection（基于 v1.10-deadfix 的防检测分支）
-x86: DisplayHelper.exe (318,976 bytes)   x64: DisplayHelper_x64.exe (284,160 bytes)
+x86: DisplayHelper.exe (318,976 bytes)   x64: DisplayHelper_x64.exe (284,672 bytes)
 
 ■ 版本定位
 - 本分支独立于 v1.10 main；保留 v1.10-deadfix 的原生英雄小地图图标 + 0x3BAAD0 整幅背景恢复修复。
-- 1.27a 主特性 6 个必选站点：0x1BFEE5 / 0x370AD3 / 0x3BD7E5 / 0x3BA9A2 / 0x3BAAD0 / 0x3BF12B。
-- 1.27b 主特性 5 个必选：0x1DDAF5 / 0x38E263 / 0x3DAEF5 / 0x3D81E0 / 0x3DC83B。
+- 1.27a 主特性 7 个必选站点：0x1BFEE5 / 0x370AD3 / 0x3BD7E5 / 0x3BDB11 / 0x3BA9A2 / 0x3BAAD0 / 0x3BF12B。
+- 1.27b 主特性 6 个必选：0x1DDAF5 / 0x38E263 / 0x3DAEF5 / 0x3DB221 / 0x3D81E0 / 0x3DC83B。
 - 英雄只显示原生小地图图标，不再提供普通圆点/英雄大圆点。
 
 ■ 已完成防检测 1-5
 1. 数据-only 实验：runtime.cfg [runtime] data_only=1（仅 1.27a，仅写 FogEnable/FogMaskEnable，不写 .text；默认 0，未实机验证）。
-2. 固定最小补丁集：1.27a 6 个 / 1.27b 5 个站点；移除全部 legacy 过滤绕过、圆点/大圆点与代码洞。
+2. 固定最小补丁集：1.27a 7 个 / 1.27b 6 个站点；已恢复 0x3BDB11/0x3DB221 视野外可见性过滤（未恢复 0x3BDB07 死亡跳过）；移除全部 legacy 过滤绕过、圆点/大圆点与代码洞。
 3. 默认不创建可见 overlay：仅 draw_status=1 或 [esp] enabled=1 才创建；默认 HWND_MESSAGE 消息窗承载 TIMER。
 4. 长期游戏句柄只读 PROCESS_VM_READ|QUERY_INFORMATION；写代码页时临时 OpenProcess(VM_READ|VM_WRITE|VM_OPERATION|QUERY)，写完立即 CloseHandle。
    auto_elevate=1 默认同 v1.10 自动 UAC；设 0 手动右键管理员；KKR_NO_ELEVATE=1 可临时跳过；attachGame 保留自身 SeDebugPrivilege 以兼容平台受保护 DACL。

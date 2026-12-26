@@ -7,7 +7,7 @@
 | 风险 | v1.10 现状 | v1.11 处理 |
 |---|---|---|
 | 长期写句柄 | `OpenProcess(VM_READ\|VM_WRITE\|VM_OPERATION\|QUERY_INFORMATION)` 全程持有 | 长期只读（`VM_READ\|QUERY_INFORMATION`）；写入时临时打开写句柄、写完 `CloseHandle` |
-| `.text` 修改面 | 1.27a 多站点 + 可选英雄大圆点代码洞/legacy 绕过 | 1.27a 固定 6 站点、1.27b 5 站点；移除 legacy 与英雄圆点/大圆点 |
+| `.text` 修改面 | 1.27a 多站点 + 可选英雄大圆点代码洞/legacy 绕过 | 1.27a 固定 7 站点、1.27b 6 站点；移除 legacy 与英雄圆点/大圆点 |
 | 空白 overlay | 无 ESP/状态文字也常驻 33ms 顶置分层窗口并创建 GDI 位图 | 默认仅 `HWND_MESSAGE` 消息窗；仅 `draw_status=1` 或 `[esp] enabled=1` 才创建可见 overlay |
 | 自动提权/SeDebug | 固定自动 `ShellExecuteW("runas")`；`SeDebugPrivilege` | `auto_elevate` 可配置默认 1（保持 v1.10 体验）；`TokenElevation` 判定；保留启用自身 `SeDebugPrivilege` 兼容平台 DACL |
 | 静态字符串/命名 | `DOTA1 开图控制台`、`一键开启开图`、`DisplayHelper`、`ESP`、固定互斥量等明文 | 中性化 UI/窗口/日志/互斥量；保留配置文件名兼容 |
@@ -16,7 +16,7 @@
 ## 2. 已完成第 1–5 项（对应代码）
 
 1. **数据-only 原型**：`configureProfile()` 在 `g_cfg.dataOnly && build==52240` 时直接标记 profile；`dataOnlySetFog()` 读写 `[*0xBE4238]+0x34` 的 `+0x14/+0x10`；`writeData()` 使用临时句柄且不调用 `VirtualProtectEx`；配置项 `[runtime] data_only=0`。
-2. **最小代码补丁集**：`resolve127Sites()`/`resolve127bSites()` 只保留 1.27a 6 个 / 1.27b 5 个站点；删除 6 个 legacy 过滤绕过、删除英雄圆点/大圆点路径；`0x3BAAD0`/`0x3D81E0` 强制整幅背景恢复。
+2. **最小代码补丁集**：`resolve127Sites()`/`resolve127bSites()` 只保留 1.27a 7 个 / 1.27b 6 个站点；删除 6 个 legacy 过滤绕过、删除英雄圆点/大圆点路径；`0x3BAAD0`/`0x3D81E0` 强制整幅背景恢复；恢复 `0x3BDB11`/`0x3DB221` 视野外可见性过滤（不含 `0x3BDB07` 死亡对象绕过）。
 3. **默认隐藏 overlay**：`renderOverlay()` 无状态/ESP 时隐藏并直接返回；`wWinMain()` 按 `needOverlayWindow = drawStatus || espEnabled` 决定创建可见分层窗口还是 `HWND_MESSAGE` 消息窗。
 4. **句柄/提权收敛**：`writeProtected()` 临时 `OpenProcess(PROCESS_VM_READ|VM_WRITE|VM_OPERATION|QUERY)` 后立即关闭；`attachGame()` 长期只读，并保留 `enableDebugPrivilege()` 自身令牌启用；`auto_elevate` 配置默认 1，`isUserAdmin()` 用 `TokenElevation`。
 5. **静态特征清理**：窗口标题 `Display Control`，按钮/复选框/状态行/互斥量/诊断字符串已中性化。
