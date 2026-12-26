@@ -1,3 +1,8 @@
+## v1.11-detection — 2026-12-27（用户实测通过登记）
+
+- 用户实测确认：英雄大圆点、死亡不残留、模式切换、重新连接后大圆点恢复均正常；本分支作为 v1.11-detection 已验证版本保留。
+- 构建：DisplayHelper.exe SHA-256 `8cc001edc25a3941a691ba5a58866883de8f84fbf9fb967572b19a16cbd31537`；DisplayHelper_x64.exe SHA-256 `49a11b39b18eb46ff4fafbc1b6ddac0a1b9b5de414be6f15218910cc924b538d`。
+
 ## v1.11-detection — 2026-12-27（Review 修复：重连恢复英雄大圆点）
 
 - `ID_REATTACH` 保存并恢复 `g_heroDotOn` / `heroDotDefault`；detach/attach 后重新开启基础站点，并在大圆点安全时调用 `setHeroDot(true)`，修复重连后大圆点丢失。
