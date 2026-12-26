@@ -796,12 +796,10 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
     if (g_cfg.nativeHeroIcon) {
         // 原生图标模式：绕过 +0x20 bit1 可见性过滤，并在 predicate 对 rawcode A-Z 始终返回 1，
         // 让视野外 bit1=0 英雄也进入 0x3BDC3E 原生图标分支。
-        addHeroSite(0x3BDB11, je6_d, nop6, 6, L"127-hero-outvision-flag");
         addHeroSite(0x3BDC2E, hybrid_call_o, hybrid_call_p, 5, L"127-hero-native-call");
         addHeroSite(0x4CEEB2, hybrid_stub_o, hybrid_stub_p, 31, L"127-hero-native-stub");
     } else {
         // 圆点兼容模式：绕过可见性 + 强制英雄走圆点；保留原始 0x3BDB07 对象非零跳过。
-        addHeroSite(0x3BDB11, je6_d, nop6, 6, L"127-hero-outvision-flag");
         addHeroSite(0x3BF110, herodot_o, herodot_p, 3, L"127-hero-as-dot");
     }
     // 可选站点：英雄大圆点（默认关闭，用户可在 GUI 勾选或用 runtime.cfg [runtime] hero_dot=1）
@@ -882,12 +880,10 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
         else setDiag(L"错误：1.27b 英雄模式站点 %s 字节不符 RVA=0x%X", tag, rva);
     };
     if (g_cfg.nativeHeroIcon) {
-        addHeroSiteB(0x3DB221, je6_d, nop6, 6, L"127b-hero-outvision-flag");
         addHeroSiteB(0x3DB33E, hybrid_call_o, hybrid_call_p, 5, L"127b-hero-native-call");
         addHeroSiteB(0x808F32, hybrid_stub_o, hybrid_stub_p, 31, L"127b-hero-native-stub");
     } else {
         // 圆点兼容模式：绕过可见性 + 强制英雄走圆点；保留原始 0x3DB217 对象非零跳过。
-        addHeroSiteB(0x3DB221, je6_d, nop6, 6, L"127b-hero-outvision-flag");
         addHeroSiteB(0x3DC820, herodot_o, herodot_p, 3, L"127b-hero-as-dot");
     }
     const Def heroDefs[] = {
