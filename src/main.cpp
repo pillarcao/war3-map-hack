@@ -196,8 +196,8 @@ struct Config {
     // altPanelHotkey 开启时额外允许 Ctrl+Alt+Q 作为备用面板显隐组合（两者任一触发）。
     uint32_t panelHotkeyVk = VK_INSERT;
     bool altPanelHotkey = true;
-    bool heroDotDefault = false;   // v1.10 可选英雄大圆点：默认关；用户可在界面/配置开启
-    bool nativeHeroIcon = true;    // v1.10-deadfix：默认原生英雄图标；false=普通圆点模式
+    bool heroDotDefault = true;    // v1.10 默认开启英雄大圆点（圆点路径）
+    bool nativeHeroIcon = false;   // v1.10-deadfix：默认英雄大圆点模式；true=可选原生图标分支
 
     // --- 叠加层 ---
     bool drawStatus = false;        // 是否在叠加层顶部画调试状态文字，默认关
@@ -416,8 +416,9 @@ static void loadConfig() {
     // 0 表示禁用主热键（此时若 alt 也关则只能用 GUI 按钮恢复/隐藏）。
     g_cfg.panelHotkeyVk = iniNum(L"runtime", L"panel_hotkey_vk", VK_INSERT);
     g_cfg.altPanelHotkey = iniBool(L"runtime", L"panel_alt_hotkey", true);
-    g_cfg.heroDotDefault = iniBool(L"runtime", L"hero_dot", false);
-    g_cfg.nativeHeroIcon = iniBool(L"runtime", L"native_hero_icon", true);
+    // 默认英雄大圆点：忽略旧版 runtime.cfg 覆盖；native_hero_icon 默认 false。
+    g_cfg.heroDotDefault = true;
+    g_cfg.nativeHeroIcon = false;
 }
 
 // 尝试为当前进程启用 SeDebugPrivilege：对以管理员身份运行但访问被拒的
@@ -754,6 +755,10 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
     static const uint8_t herodot_p[3] = {0x33,0xC0,0xC3}; // xor eax,eax; ret -> IsHeroIcon=0 -> ordinary dot path
     static const uint8_t nativeforce_o[2] = {0x75,0x06}; // jne 0x3BF133
     static const uint8_t nativeforce_p[2] = {0x90,0x90}; // NOP -> 0x3BF110 返回 1，强制原生英雄图标路径
+    static const uint8_t hybrid_call_o[5] = {0xE8,0xDD,0x14,0x00,0x00}; // call 0x3BF110
+    static const uint8_t hybrid_call_p[5] = {0xE8,0x7F,0x12,0x11,0x00}; // call 0x4CEEB2 (hybrid stub)
+    static const uint8_t hybrid_stub_o[31] = {0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC};
+    static const uint8_t hybrid_stub_p[31] = {0x85,0xC9,0x74,0x18,0x8B,0x41,0x30,0xC1,0xE8,0x18,0x2D,0x41,0x00,0x00,0x00,0x3D,0x19,0x00,0x00,0x00,0x77,0x06,0xB8,0x01,0x00,0x00,0x00,0xC3,0x33,0xC0,0xC3};
     static const uint8_t herobig_call_o[5] = {0xE8,0xAA,0x0E,0x2B,0x00};
     static const uint8_t herobig_call_p[5] = {0xE8,0xFC,0x12,0x11,0x00};
     static const uint8_t herobig_stub_o[34] = {0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC};
@@ -769,7 +774,6 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
         // 0x3BF110: 85 C9 74 .. (test ecx,ecx; je) -> 33 C0 C3 (xor eax,eax; ret)。
         // 视野外单位/英雄的 +0x20 bit1 可见性跳过：缺少该站点会导致雾外英雄在进入原生图标分支前被过滤。
         // 只恢复这一项；0x3BDB07（对象 +0x20 非零跳过）保持原逻辑以跳过死亡/已移除对象。
-        { 0x3BDB11, je6_d, nop6, 6, L"127-hero-outvision-flag" },
         // v1.10 trail fix: always take full 256x256 background restore path before updateMiniMap
         // (prevents unit dots in fog from persisting after move/death).
         { 0x3BA9A2, fullclear_o, fullclear_p, 6, L"127-minimap-fullclear" },
@@ -781,13 +785,24 @@ static bool resolve127Sites(std::vector<SiteState>& fogSites, std::vector<SiteSt
         if (makeSite(g_gameDll + d.rva, orig, pat, st, d.tag)) unitSites.push_back(st);
         else setDiag(L"错误：1.27a profile 站点 %s 字节不符 RVA=0x%X", d.tag, d.rva);
     }
-    // v1.10-deadfix：仅保留原生英雄图标路径，不再提供圆点英雄模式。
-    // 不写 0x3BF110；NOP 0x3BF12B 的 jne，使 0x3BF110 对 rawcode A-Z 的英雄返回 1，走原生图标队列分支。
-    // 同时已移除全部 legacy 过滤绕过站点（0x3BDB07/0x3BDB47 等），恢复死亡/不可见对象的原跳过逻辑。
-    {
+    // 英雄显示模式（UI：原生英雄图标 复选框）
+    //   nativeHeroIcon=true  ：原生图标，写 0x3BDB11 + 0x3BF12B（7 站点）
+    //   nativeHeroIcon=false ：旧版圆点兼容，恢复完整 legacy 绕过 + 0x3BF110 强制走圆点（12 站点，用于视野外圆点显示）
+    auto addHeroSite = [&](uint32_t rva, const uint8_t* orig, const uint8_t* pat, size_t n, const wchar_t* tag) {
         SiteState st;
-        if (makeSite(g_gameDll + 0x3BF12B, std::vector<uint8_t>(nativeforce_o, nativeforce_o + 2), std::vector<uint8_t>(nativeforce_p, nativeforce_p + 2), st, L"127-hero-native-icon")) unitSites.push_back(st);
-        else setDiag(L"错误：1.27a 原生英雄图标站点字节不符 RVA=0x3BF12B");
+        if (makeSite(g_gameDll + rva, std::vector<uint8_t>(orig, orig + n), std::vector<uint8_t>(pat, pat + n), st, tag)) unitSites.push_back(st);
+        else setDiag(L"错误：1.27a 英雄模式站点 %s 字节不符 RVA=0x%X", tag, rva);
+    };
+    if (g_cfg.nativeHeroIcon) {
+        // 原生图标模式：绕过 +0x20 bit1 可见性过滤，并在 predicate 对 rawcode A-Z 始终返回 1，
+        // 让视野外 bit1=0 英雄也进入 0x3BDC3E 原生图标分支。
+        addHeroSite(0x3BDB11, je6_d, nop6, 6, L"127-hero-outvision-flag");
+        addHeroSite(0x3BDC2E, hybrid_call_o, hybrid_call_p, 5, L"127-hero-native-call");
+        addHeroSite(0x4CEEB2, hybrid_stub_o, hybrid_stub_p, 31, L"127-hero-native-stub");
+    } else {
+        // 圆点兼容模式：绕过可见性 + 强制英雄走圆点；保留原始 0x3BDB07 对象非零跳过。
+        addHeroSite(0x3BDB11, je6_d, nop6, 6, L"127-hero-outvision-flag");
+        addHeroSite(0x3BF110, herodot_o, herodot_p, 3, L"127-hero-as-dot");
     }
     // 可选站点：英雄大圆点（默认关闭，用户可在 GUI 勾选或用 runtime.cfg [runtime] hero_dot=1）
     // 将 0x3BDBB1 的 call(0x66EA60) 重定向到 0x4CEEB2 的 34 字节代码洞 stub：
@@ -839,6 +854,10 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
     static const uint8_t herodot_p[3] = {0x33,0xC0,0xC3}; // xor eax,eax; ret -> IsHeroIcon=0 -> ordinary dot path
     static const uint8_t nativeforce_o[2] = {0x75,0x06}; // jne 0x3DC843
     static const uint8_t nativeforce_p[2] = {0x90,0x90}; // NOP -> 0x3DC820 返回 1，强制原生英雄图标路径
+    static const uint8_t hybrid_call_o[5] = {0xE8,0xDD,0x14,0x00,0x00}; // call 0x3DC820
+    static const uint8_t hybrid_call_p[5] = {0xE8,0xEF,0xDB,0x42,0x00}; // call 0x808F32 (hybrid stub)
+    static const uint8_t hybrid_stub_o[31] = {0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC};
+    static const uint8_t hybrid_stub_p[31] = {0x85,0xC9,0x74,0x18,0x8B,0x41,0x30,0xC1,0xE8,0x18,0x2D,0x41,0x00,0x00,0x00,0x3D,0x19,0x00,0x00,0x00,0x77,0x06,0xB8,0x01,0x00,0x00,0x00,0xC3,0x33,0xC0,0xC3};
 
     static const uint8_t herobig_call_o[5] = {0xE8,0xCA,0x0E,0x2B,0x00};
     static const uint8_t herobig_call_p[5] = {0xE8,0x6C,0xDC,0x42,0x00};
@@ -849,7 +868,6 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
         { 0x38E263, o_inv, p_inv, 1, L"127b-invisible" },
         { 0x3DAEF5, o_mini, p_mini, 2, L"127b-minimap" },
         // v1.10 补全小地图敌方英雄（1.27b），v1.10-deadfix：移除对应的 0x3DB217；并将 0x3DC820 改为恒返回 0。
-        { 0x3DB221, je6_d, nop6, 6, L"127b-hero-outvision-flag" },
         { 0x3D81E0, fullspan_o, fullspan_p, 2, L"127b-minimap-fullspan" },
     };
     for (const Def& d : defs) {
@@ -857,11 +875,20 @@ static bool resolve127bSites(std::vector<SiteState>& fogSites, std::vector<SiteS
         if (makeSite(g_gameDll + d.rva, std::vector<uint8_t>(d.orig, d.orig + d.n), std::vector<uint8_t>(d.patch, d.patch + d.n), st, d.tag)) unitSites.push_back(st);
         else setDiag(L"错误：1.27b profile 站点 %s 字节不符 RVA=0x%X", d.tag, d.rva);
     }
-    // 1.27b：仅原生英雄图标（NOP 0x3DC83B），不写 0x3DC820 圆点判定。
-    {
+    // 1.27b 英雄显示模式：原生图标 6 站点 / 旧版圆点兼容 11 站点。
+    auto addHeroSiteB = [&](uint32_t rva, const uint8_t* orig, const uint8_t* pat, size_t n, const wchar_t* tag) {
         SiteState st;
-        if (makeSite(g_gameDll + 0x3DC83B, std::vector<uint8_t>(nativeforce_o, nativeforce_o + 2), std::vector<uint8_t>(nativeforce_p, nativeforce_p + 2), st, L"127b-hero-native-icon")) unitSites.push_back(st);
-        else setDiag(L"错误：1.27b 原生英雄图标站点字节不符 RVA=0x3DC83B");
+        if (makeSite(g_gameDll + rva, std::vector<uint8_t>(orig, orig + n), std::vector<uint8_t>(pat, pat + n), st, tag)) unitSites.push_back(st);
+        else setDiag(L"错误：1.27b 英雄模式站点 %s 字节不符 RVA=0x%X", tag, rva);
+    };
+    if (g_cfg.nativeHeroIcon) {
+        addHeroSiteB(0x3DB221, je6_d, nop6, 6, L"127b-hero-outvision-flag");
+        addHeroSiteB(0x3DB33E, hybrid_call_o, hybrid_call_p, 5, L"127b-hero-native-call");
+        addHeroSiteB(0x808F32, hybrid_stub_o, hybrid_stub_p, 31, L"127b-hero-native-stub");
+    } else {
+        // 圆点兼容模式：绕过可见性 + 强制英雄走圆点；保留原始 0x3DB217 对象非零跳过。
+        addHeroSiteB(0x3DB221, je6_d, nop6, 6, L"127b-hero-outvision-flag");
+        addHeroSiteB(0x3DC820, herodot_o, herodot_p, 3, L"127b-hero-as-dot");
     }
     const Def heroDefs[] = {
         { 0x3DB2C1, herobig_call_o, herobig_call_p, 5, L"127b-herobig-call" },
@@ -1250,7 +1277,7 @@ static void updatePanelUi(bool force = false) {
         SendMessageW(nativeChk, BM_SETCHECK, g_cfg.nativeHeroIcon ? BST_CHECKED : BST_UNCHECKED, 0);
         bool nativeAvailable = isCombinedProfile();
         EnableWindow(nativeChk, nativeAvailable ? TRUE : FALSE);
-        SetWindowTextW(nativeChk, nativeAvailable ? L"原生英雄图标（默认；取消=普通圆点）" : L"原生英雄图标（仅 1.27a/1.27b）");
+        SetWindowTextW(nativeChk, nativeAvailable ? L"原生英雄图标（可选；默认英雄大圆点）" : L"原生英雄图标（仅 1.27a/1.27b）");
     }
     if (heroChk) {
         SendMessageW(heroChk, BM_SETCHECK, g_heroDotOn ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1716,12 +1743,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         makePanelChild(hwnd, L"STATIC", L"单项控制", SS_LEFT, 24, 182, 384, 22, 0, g_boldFont);
         makePanelChild(hwnd, L"BUTTON", L"战争迷雾移除  (Ctrl+Alt+F9)", BS_AUTOCHECKBOX | BS_TEXT, 24, 208, 384, 24, ID_CHK_FOG, g_uiFont);
         makePanelChild(hwnd, L"BUTTON", L"全阵营单位可见  (Ctrl+Alt+F10)", BS_AUTOCHECKBOX | BS_TEXT, 24, 238, 384, 24, ID_CHK_UNIT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"ESP 叠加", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_ESP, g_uiFont);
-        makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 306, 384, 44, ID_HINT, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 368, 186, 38, ID_REATTACH, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 368, 186, 38, ID_QUIT, g_uiFont);
-        makePanelChild(hwnd, L"STATIC", L"诊断：等待 war3.exe 启动", SS_LEFT | SS_NOPREFIX, 24, 424, 384, 46, ID_DIAG, g_uiFont);
-        makePanelChild(hwnd, L"BUTTON", L"复制诊断信息", BS_PUSHBUTTON | BS_TEXT, 24, 474, 384, 34, ID_COPY_DIAG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"原生英雄图标（可选；默认英雄大圆点）", BS_AUTOCHECKBOX | BS_TEXT, 24, 268, 384, 24, ID_CHK_NATIVEICON, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"ESP 叠加", BS_AUTOCHECKBOX | BS_TEXT, 24, 298, 384, 24, ID_CHK_ESP, g_uiFont);
+        makePanelChild(hwnd, L"STATIC", L"面板热键：Insert / Ctrl+Alt+Q\r\n视野热键：Ctrl+Alt+F9/F10  ·  诊断可复制", SS_LEFT, 24, 336, 384, 44, ID_HINT, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"重新连接 / 重新应用", BS_PUSHBUTTON | BS_TEXT, 24, 398, 186, 38, ID_REATTACH, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"退出并恢复补丁", BS_PUSHBUTTON | BS_TEXT, 222, 398, 186, 38, ID_QUIT, g_uiFont);
+        makePanelChild(hwnd, L"STATIC", L"诊断：等待 war3.exe 启动", SS_LEFT | SS_NOPREFIX, 24, 454, 384, 46, ID_DIAG, g_uiFont);
+        makePanelChild(hwnd, L"BUTTON", L"复制诊断信息", BS_PUSHBUTTON | BS_TEXT, 24, 504, 384, 34, ID_COPY_DIAG, g_uiFont);
         return 0;
     }
     case WM_CTLCOLORSTATIC: {
@@ -1759,12 +1787,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case ID_MAIN:
             if (!tryAttach()) { updatePanelUi(true); return 0; }
             if (g_fogOn && g_unitOn) {
+                if (g_heroDotOn) setHeroDot(false);
                 setFog(false);
                 setUnitVisibility(false);
             } else {
                 setFog(true);
                 setUnitVisibility(true);
-                
+                if (isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;
@@ -1779,6 +1808,19 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             bool want = SendMessageW(GetDlgItem(hwnd, ID_CHK_UNIT), BM_GETCHECK, 0, 0) == BST_CHECKED;
             if (want && !tryAttach()) { updatePanelUi(true); return 0; }
             setUnitVisibility(want);
+            updatePanelUi(true);
+            return 0;
+        }
+        case ID_CHK_NATIVEICON: {
+            bool want = SendMessageW(GetDlgItem(hwnd, ID_CHK_NATIVEICON), BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (!isCombinedProfile()) { updatePanelUi(true); return 0; }
+            if (want == g_cfg.nativeHeroIcon) { updatePanelUi(true); return 0; }
+            if (!tryAttach()) { updatePanelUi(true); return 0; }
+            bool wasOn = g_fogOn || g_unitOn;
+            if (g_fogOn || g_unitOn) { setFog(false); setUnitVisibility(false); }
+            g_cfg.nativeHeroIcon = want;
+            configureProfile(g_activeBuild);
+            if (wasOn && g_buildOk) { setFog(true); setUnitVisibility(true); }
             updatePanelUi(true);
             return 0;
         }
@@ -1918,7 +1960,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show
     RegisterClassExW(&pwc);
     const DWORD panelStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const DWORD panelExStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-    RECT panelRect{ 0, 0, 432, 522 };
+    RECT panelRect{ 0, 0, 432, 552 };
     AdjustWindowRectEx(&panelRect, panelStyle, FALSE, panelExStyle);
     g_panel = CreateWindowExW(panelExStyle, g_panelClass.c_str(), L"DOTA1 开图控制台",
         panelStyle, 100, 80, panelRect.right - panelRect.left, panelRect.bottom - panelRect.top, nullptr, nullptr, hi, nullptr);
