@@ -1,3 +1,8 @@
+## v1.11-detection — 2026-12-27（Review 修复：重连恢复英雄大圆点）
+
+- `ID_REATTACH` 保存并恢复 `g_heroDotOn` / `heroDotDefault`；detach/attach 后重新开启基础站点，并在大圆点安全时调用 `setHeroDot(true)`，修复重连后大圆点丢失。
+- 其余分支防检测 1–5 项与第 6 项文档保持。
+
 ## v1.11-detection — 2026-12-27（修复英雄大圆点死亡残留）
 
 - 恢复原始 `0x3BDB11`（1.27b `0x3DB221`）`+0x20 bit1` 跳过逻辑，不再 NOP 该可见性/存活位；6.83 dump 中死亡英雄 H006 该位为 0，活英雄为 1，原逻辑会跳过死亡对象。

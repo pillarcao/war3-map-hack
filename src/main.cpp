@@ -1881,11 +1881,13 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
         case ID_REATTACH: {
+            bool keepHeroDot = g_heroDotOn || g_cfg.heroDotDefault;
             detachGame();
             attachGame();
             if (g_proc && g_buildOk) {
                 setFog(true);
                 setUnitVisibility(true);
+                if (keepHeroDot && isCombinedProfile() && g_heroDotSafe) setHeroDot(true);
             }
             updatePanelUi(true);
             return 0;
